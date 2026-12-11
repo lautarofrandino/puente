@@ -10,7 +10,8 @@
     "check:secrets": "node scripts/check-secrets.mjs",
     "test:live": "node --env-file=.env.local scripts/smoke.mjs",
     "vercel:env": "node scripts/vercel-env.mjs",
-    "db:sql": "node scripts/sql.mjs"
+    "db:sql": "node scripts/sql.mjs",
+    "test:unit": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/*.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.119.2",
