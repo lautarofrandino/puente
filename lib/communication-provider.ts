@@ -46,10 +46,11 @@ export class CommunicationProvider {
     return output;
   }
 
-  async transcribe(audio: File, signal: AbortSignal) {
+  async transcribe(audio: File, signal: AbortSignal, sourceLanguage?: Language) {
     const form = new FormData();
     form.set("file", audio, "segment.wav");
     form.set("model", "gpt-transcribe");
+    if (sourceLanguage) form.set("language", sourceLanguage);
     const response = await this.call("audio/transcriptions", form, signal, "audio.transcription");
     const { text } = await response.json();
     if (typeof text !== "string") throw new Error("Invalid transcription");

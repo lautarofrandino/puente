@@ -26,6 +26,7 @@ export type SessionKind = "event" | "conversation" | "team";
 
 export type Session = {
   kind?: SessionKind;
+  moments?: number[];
   id: string;
   created_at: string;
   language: Language;
@@ -33,3 +34,7 @@ export type Session = {
   translation: string;
   notes: Notes | null;
 };
+
+export const releaseLanguages = Object.fromEntries(
+  (["en", "es", "pt", "fr", "de", "ja"] as const).map((code) => [code, languages[code]]),
+) as Record<"en" | "es" | "pt" | "fr" | "de" | "ja", string>;

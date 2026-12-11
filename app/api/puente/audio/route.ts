@@ -50,7 +50,8 @@ export async function POST(request: Request) {
     const provider = new CommunicationProvider(key, user.id);
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(48_000)]);
     const started = performance.now();
-    const source = await provider.transcribe(audio, signal);
+    const sourceOverride = form?.get("sourceLanguage");
+    const source = await provider.transcribe(audio, signal, isLanguage(sourceOverride) ? sourceOverride : undefined);
     const transcribedMs = Math.round(performance.now() - started);
     const translated = source && form?.get("purpose") !== "transcribe"
       ? await provider.detectAndTranslate(source, language, signal) : { translation: "", sourceLanguage: null };

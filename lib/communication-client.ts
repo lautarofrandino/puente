@@ -67,12 +67,13 @@ export async function retryAudioRequest<T>(attempt: () => Promise<T>, signal: Ab
 }
 
 export async function audioSegment(audio: Blob, language: Language, token: TokenProvider, signal: AbortSignal,
-  purpose: "transcribe" | "translate" = "translate") {
+  purpose: "transcribe" | "translate" = "translate", sourceLanguage?: Language) {
   const started = performance.now();
   const form = new FormData();
   form.set("audio", audio, "segment.wav");
   form.set("language", language);
   form.set("purpose", purpose);
+  if (sourceLanguage) form.set("sourceLanguage", sourceLanguage);
   const response = await retryAudioRequest(() => communicationRequest("/audio", form, token, signal), signal);
   const result = await response.json() as { source: string; translation: string; sourceLanguage?: string | null };
   return { ...result, timings: { ...readTimings(response.headers.get("Server-Timing")), segmentRoundTrip: performance.now() - started } };

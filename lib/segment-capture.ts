@@ -30,7 +30,7 @@ export async function recordSegments(
   upload: (audio: Blob, startMs: number) => Promise<void>,
   onError: (error: unknown) => void,
   signal: AbortSignal,
-  options?: { context?: AudioContext; level: (level: number) => void; skipSilence?: boolean; monitor?: boolean },
+  options?: { context?: AudioContext; level: (level: number) => void; skipSilence?: boolean; monitor?: boolean; deviceId?: string },
 ) {
   const context = options?.context ?? new AudioContext({ sampleRate: 16_000 });
   let stream: MediaStream | undefined;
@@ -96,7 +96,7 @@ export async function recordSegments(
     signal.throwIfAborted();
     const resumed = context.resume();
     void resumed.catch(() => {});
-    stream = await openMicrophone(signal);
+    stream = await openMicrophone(signal, options?.deviceId);
     let resumeTimeout: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([resumed, new Promise<never>((_, reject) => {

@@ -8,10 +8,10 @@ import { audioSegment, CommunicationError } from "../lib/communication-client";
 import { recordSegments } from "../lib/segment-capture";
 import { languages, type Language } from "../lib/languages";
 
-type Room = { id: string; name: string };
+type Room = { id: string; name: string; owner_id: string };
 type RoomChannel = "general" | "voice";
 type Message = { id: string; sender_id: string; body: string; created_at: string; channel?: RoomChannel; speaker_name?: string };
-type Task = { id: string; body: string; done: boolean; kind?: "task" | "idea" };
+type Task = { id: string; body: string; done: boolean; kind?: "task" | "idea"; is_decision?: boolean };
 type Translate = (en: string, es: string) => string;
 type Ask = <T>(operation: string, payload: object, signal?: AbortSignal) => Promise<T>;
 
@@ -37,10 +37,13 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
   const [tasks, setTasks] = useState<Task[]>([]);
   const [name, setName] = useState("");
   const [invite, setInvite] = useState("");
+  const [issuedInvite, setIssuedInvite] = useState("");
   const [message, setMessage] = useState("");
   const [task, setTask] = useState("");
   const [idea, setIdea] = useState("");
   const [ideaSupport, setIdeaSupport] = useState(false);
+  const [decisionSupport, setDecisionSupport] = useState(false);
+  const [asDecision, setAsDecision] = useState(false);
   const [autoVoice, setAutoVoice] = useState(false);
   const [translationRunning, setTranslationRunning] = useState(false);
   const voiceEnabled = useRef(false);
@@ -73,9 +76,9 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
     setInvite(new URLSearchParams(location.search).get(inviteParam) ?? "");
     let mounted = true;
     async function listRooms() {
-      let result = await db.from("puente_rooms").select("id,name").eq("kind", kind).order("created_at", { ascending: false });
+      let result = await db.from("puente_rooms").select("id,name,owner_id").eq("kind", kind).order("created_at", { ascending: false });
       if (!privateRoom && result.error?.code === "42703") {
-        result = await db.from("puente_rooms").select("id,name").order("created_at", { ascending: false });
+        result = await db.from("puente_rooms").select("id,name,owner_id").order("created_at", { ascending: false });
       }
       if (!mounted) return;
       if (result.error) setNotice(translateLabel.current("Could not load rooms. Check the Supabase migration.", "No se pudieron cargar las salas. Revisá la migración en Supabase."));
@@ -143,11 +146,12 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
         .eq("room_id", room!.id).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(50);
       const [firstFeed, firstBoard] = await Promise.all([
         feedQuery("id,sender_id,body,created_at,channel,speaker_name"),
-        boardQuery("id,body,done,kind"),
+        boardQuery("id,body,done,kind,is_decision"),
       ]);
       const feed = firstFeed.error?.code === "42703" ? await feedQuery("id,sender_id,body,created_at") : firstFeed;
-      const hasIdeas = !firstBoard.error;
-      const board = firstBoard.error?.code === "42703" ? await boardQuery("id,body,done") : firstBoard;
+      const secondBoard = firstBoard.error?.code === "42703" ? await boardQuery("id,body,done,kind") : firstBoard;
+      const hasIdeas = !secondBoard.error;
+      const board = secondBoard.error?.code === "42703" ? await boardQuery("id,body,done") : secondBoard;
       if (!mounted || current !== request) return;
       if (feed.error || board.error) setNotice(translateLabel.current("Could not load room activity.", "No se pudo cargar la actividad de la sala."));
       if (feed.data) {
@@ -164,6 +168,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
       if (board.data) {
         setTasks(board.data as unknown as Task[]);
         setIdeaSupport(hasIdeas);
+        setDecisionSupport(!firstBoard.error);
       }
     }
     refreshRoom.current = refresh;
@@ -238,11 +243,13 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
     knownMessages.current = null;
     speakable.current.clear();
     setRoom(next);
+    setIssuedInvite("");
     setMessages([]);
     setRoomChannel("general");
     setSupportsChannels(false);
     setOnline(null);
     setVoiceConsent(false);
+    setAsDecision(false);
     setTasks([]);
     setTranslations({});
     setTranslationError(false);
@@ -337,11 +344,11 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
       }
       const result = create
         ? await db.rpc(privateRoom ? "puente_create_connection" : "puente_create_room", { p_name: name })
-        : await db.rpc("puente_join_room", { p_room: code });
+        : await db.rpc("connection_join_room", { p_code: code, p_kind: kind });
       if (result.error) throw new Error(result.error.message.includes("two participants")
         ? t("This conversation already has two participants.", "Esta conversación ya tiene dos participantes.")
         : t("Could not open this room. Check the invite code or the Supabase migration.", "No se pudo abrir la sala. Revisá el código o la migración de Supabase."));
-      const query = () => db.from("puente_rooms").select("id,name").eq("id", result.data);
+      const query = () => db.from("puente_rooms").select("id,name,owner_id").eq("id", result.data);
       let roomResult = await query().eq("kind", kind).single();
       if (!privateRoom && roomResult.error?.code === "42703") roomResult = await query().single();
       if (roomResult.error) throw new Error(t("This invite belongs to a different room type.", "Esta invitación pertenece a otro tipo de sala."));
@@ -374,12 +381,32 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
     </> : <>
       <div className="section-title team-heading">
         <div><button disabled={busy || voiceState !== "idle"} onClick={() => enter(null)}>{t("All rooms", "Todas las salas")}</button><h2>{room.name}</h2></div>
-        <button disabled={busy} onClick={() => void run(async () => {
-          const link = new URL(location.pathname, location.origin);
-          link.searchParams.set(inviteParam, room.id);
-          await navigator.clipboard.writeText(link.toString());
-          setNotice(t("Invite link copied.", "Enlace de invitación copiado."));
-        })}><Copy size={16} />{t("Copy invite", "Copiar invitación")}</button>
+        {room.owner_id === userId ? <div className="actions">
+          <button disabled={busy} onClick={() => void run(async () => {
+            const { data, error } = await db.rpc("connection_issue_invite", { p_room: room.id });
+            if (error || typeof data !== "string") throw new Error(t("Could not create an expiring invitation. Check the migration.", "No se pudo crear la invitación con vencimiento. Revisá la migración."));
+            setIssuedInvite(data);
+            setNotice(t("Invite created. It expires in 24 hours.", "Invitación creada. Vence en 24 horas."));
+          })}>{t("New invite", "Nueva invitación")}</button>
+          {issuedInvite && <button disabled={busy} onClick={() => void run(async () => {
+            const link = new URL(location.pathname, location.origin);
+            link.searchParams.set(inviteParam, issuedInvite);
+            await navigator.clipboard.writeText(link.toString());
+            setNotice(t("Invite link copied.", "Enlace de invitación copiado."));
+          })}><Copy size={16} />{t("Copy invite", "Copiar invitación")}</button>}
+          <button disabled={busy} onClick={() => void run(async () => {
+            const { error } = await db.rpc("connection_revoke_invites", { p_room: room.id });
+            if (error) throw error;
+            setIssuedInvite("");
+            setNotice(t("Invites revoked.", "Invitaciones revocadas."));
+          })}>{t("Revoke invites", "Revocar invitaciones")}</button>
+        </div> : <button disabled={busy || voiceState !== "idle"} onClick={() => void run(async () => {
+          if (!window.confirm(t("Leave this room?", "¿Salir de esta sala?"))) return;
+          const { error } = await db.rpc("connection_leave_room", { p_room: room.id });
+          if (error) throw error;
+          setRooms((current) => current.filter((entry) => entry.id !== room.id));
+          enter(null);
+        })}>{t("Leave room", "Salir de la sala")}</button>}
       </div>
       <div className={privateRoom ? "team-grid team-grid--private" : "team-grid"}>
         <section className="surface stack">
@@ -506,19 +533,22 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
           </form>
           {ideaSupport && <>
             <hr />
-            <h3>{t("Shared ideas", "Ideas compartidas")}</h3>
-            {tasks.filter((entry) => entry.kind === "idea").map((entry) => <p key={entry.id}>{entry.body}</p>)}
+            <h3>{t("Shared ideas and decisions", "Ideas y decisiones compartidas")}</h3>
+            {tasks.filter((entry) => entry.kind === "idea").map((entry) => <p key={entry.id}>{entry.is_decision && <strong>{t("Decision", "Decisión")} · </strong>}{entry.body}</p>)}
             <form className="stack" onSubmit={(event) => {
               event.preventDefault();
               void run(async () => {
-                const { error } = await db.from("puente_room_tasks").insert({ room_id: room.id, body: idea.trim(), kind: "idea" });
+                const { error } = await db.from("puente_room_tasks").insert({
+                  room_id: room.id, body: idea.trim(), kind: "idea", ...(decisionSupport && { is_decision: asDecision }),
+                });
                 if (error) throw new Error(error.message);
                 setIdea("");
                 await refreshRoom.current();
               });
             }}>
-              <label>{t("New idea", "Nueva idea")}<input required maxLength={240} value={idea} onChange={(event) => setIdea(event.target.value)} /></label>
-              <div><button disabled={busy || !idea.trim()}><Plus size={16} />{t("Share idea", "Compartir idea")}</button></div>
+              <label>{asDecision ? t("New decision", "Nueva decisión") : t("New idea", "Nueva idea")}<input required maxLength={240} value={idea} onChange={(event) => setIdea(event.target.value)} /></label>
+              {decisionSupport && <label className="check"><input type="checkbox" checked={asDecision} onChange={(event) => setAsDecision(event.target.checked)} />{t("Record as a decision", "Registrar como decisión")}</label>}
+              <div><button disabled={busy || !idea.trim()}><Plus size={16} />{asDecision ? t("Share decision", "Compartir decisión") : t("Share idea", "Compartir idea")}</button></div>
             </form>
           </>}
           <hr />
@@ -542,7 +572,8 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
           </div>}
         </section>}
       </div>
-      <p className="room-code">{t("Room code", "Código de sala")} <code>{room.id}</code></p>
+      <p className="muted">{room.owner_id === userId ? t("Owner", "Propietario") : t("Member", "Integrante")}</p>
+      {issuedInvite && <p className="room-code">{t("Invite code", "Código de invitación")} <code>{issuedInvite}</code></p>}
     </>}
     {notice && <p role="status" className="notice">{notice}</p>}
   </div>;

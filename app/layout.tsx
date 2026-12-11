@@ -3,11 +3,11 @@ import "./generated/tailwind.css";
 import "./globals.css";
 
 export const dynamic = "force-dynamic";
-export const viewport: Viewport = { colorScheme: "dark", themeColor: "#050708" };
+export const viewport: Viewport = { colorScheme: "dark", themeColor: "#07090C" };
 
 export const metadata: Metadata = {
-  title: "PUENTE — Beyond Language",
-  description: "Meet anyone. Understand everything. Build together.",
+  title: "connection. — The world speaks your language",
+  description: "A space to connect, learn, and build together across languages.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

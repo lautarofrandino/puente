@@ -1,3 +1,4 @@
+import { playbackQueue } from "./playback-queue";
 import type { Language } from "./languages";
 import { communicationRequest, readTimings, type Timings } from "./communication-client";
 
@@ -12,11 +13,9 @@ type Clip = {
 };
 
 let context: AudioContext | undefined;
-let active: AbortController | undefined;
 let unlocking: Promise<void> | undefined;
 let level = 1;
 let gain: GainNode | undefined;
-let pending: Clip[] = [];
 
 export function outputContext() {
   return context;
@@ -42,8 +41,7 @@ export async function unlockPlayback() {
 }
 
 export function stopPlayback() {
-  pending = [];
-  active?.abort();
+  queue.stop();
 }
 
 function browserSpeech(clip: Clip, signal: AbortSignal) {
@@ -109,28 +107,18 @@ async function playFile(clip: Clip, signal: AbortSignal) {
   });
 }
 
-async function next() {
-  if (active || !pending.length) return;
-  const clip = pending.shift()!;
-  const controller = new AbortController();
-  active = controller;
+const queue = playbackQueue<Clip>(async (clip, signal) => {
   try {
-    try { await playFile(clip, controller.signal); }
-    catch {
-      if (!controller.signal.aborted) await browserSpeech(clip, controller.signal);
-    }
+    try { await playFile(clip, signal); }
+    catch { if (!signal.aborted) await browserSpeech(clip, signal); }
   } catch {
-    if (!controller.signal.aborted) clip.onError?.();
+    if (!signal.aborted) clip.onError?.();
   } finally {
     clip.onPlaying?.(false);
-    active = undefined;
-    void next();
   }
-}
+}, 8);
 
 export function enqueueVoice(clip: Clip) {
   const text = clip.text.trim().slice(0, 1200);
-  if (!text || pending.length >= 8) return;
-  pending.push({ ...clip, text });
-  void next();
+  if (text) queue.enqueue({ ...clip, text });
 }

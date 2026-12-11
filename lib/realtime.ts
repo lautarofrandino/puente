@@ -6,9 +6,9 @@ export async function listen(
   update: (side: "source" | "translation", delta: string, elapsedMs?: number) => void,
   disconnected: () => void,
   signal: AbortSignal,
-  options?: { context?: AudioContext; level: (level: number) => void; outputBlocked: () => void; monitor?: boolean },
+  options?: { context?: AudioContext; level: (level: number) => void; outputBlocked: () => void; monitor?: boolean; deviceId?: string },
 ) {
-  const stream = await openMicrophone(signal);
+  const stream = await openMicrophone(signal, options?.deviceId);
   const peer = new RTCPeerConnection();
   const channel = peer.createDataChannel("oai-events");
   let closing = false;
