@@ -1,4 +1,5 @@
 import type { Language } from "./languages";
+import { communicationRequest, readTimings, type Timings } from "./communication-client";
 
 type Clip = {
   text: string;
@@ -7,6 +8,7 @@ type Clip = {
   token: () => Promise<string | undefined>;
   onPlaying?: (playing: boolean) => void;
   onError?: () => void;
+  onTiming?: (timings: Timings) => void;
 };
 
 let context: AudioContext | undefined;
@@ -82,15 +84,15 @@ async function playFile(clip: Clip, signal: AbortSignal) {
   }
   signal.throwIfAborted();
   if (!output || output.state !== "running") throw new Error("Audio output is locked.");
-  const token = await clip.token();
-  if (!token) throw new Error("Voice session unavailable.");
-  const response = await fetch("/api/puente/voice", {
-    method: "POST", signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]), headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ text: clip.text, language: clip.language }),
-  });
-  if (!response.ok) throw new Error("Voice service unavailable.");
-  const decoded = await output.decodeAudioData(await response.arrayBuffer());
-  signal.throwIfAborted();
+  const requested = performance.now();
+  const response = await communicationRequest("/voice", {
+    text: clip.text, language: clip.language, voice: clip.voice?.startsWith("openai:") ? clip.voice.slice(7) : undefined,
+  }, clip.token, AbortSignal.any([signal, AbortSignal.timeout(8000)]));
+  const bytes = await response.arrayBuffer();
+  const received = performance.now();
+  const decoded = await output.decodeAudioData(bytes);
+  clip.onTiming?.({ ...readTimings(response.headers.get("Server-Timing")),
+    speechRoundTrip: received - requested, decode: performance.now() - received });  signal.throwIfAborted();
   await new Promise<void>((resolve) => {
     const source = output.createBufferSource();
     source.buffer = decoded;

@@ -5,6 +5,9 @@ import { createClient, type Session as AuthSession } from "@supabase/supabase-js
 import { isLanguage, languages, memoryFields, type Language, type Notes, type Session, type SessionKind } from "../lib/languages";
 import { listen } from "../lib/realtime";
 import { recordSegments } from "../lib/segment-capture";
+import { setOriginalVolume } from "../lib/audio-capture";
+import { audioSegment, communicationRequest, CommunicationError } from "../lib/communication-client";
+import { persistMemory } from "../lib/memory-adapter";
 import { enqueueVoice, outputContext, setPlaybackVolume, stopPlayback, unlockPlayback } from "../lib/playback";
 import { ensureGuestSession } from "../lib/guest-auth";
 import { BuildRoom } from "./build-room";
@@ -42,6 +45,8 @@ export default function Puente() {
   const [consent, setConsent] = useState(false);
   const [audioOn, setAudioOn] = useState(false);
   const [volume, setVolume] = useState(1);
+  const [originalVolume, setOriginalLevel] = useState(0);
+  const [voicePreference, setVoicePreference] = useState("openai:coral");
   const audioEnabled = useRef(false);
   const [processing, setProcessing] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -54,7 +59,7 @@ export default function Puente() {
   const meter = useRef<HTMLSpanElement>(null);
   const draftTick = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [segmented, setSegmented] = useState(false);
-  const [status, setStatus] = useState<"idle" | "connecting" | "listening" | "paused" | "finishing">("idle");
+  const [status, setStatus] = useState<"idle" | "connecting" | "listening" | "paused" | "recovering" | "finishing">("idle");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [draft, setDraft] = useState(blank);
@@ -82,6 +87,7 @@ export default function Puente() {
     const savedVolume = localStorage.getItem("puente-volume");
     const initialVolume = savedVolume === null ? 1 : Math.max(0, Math.min(1, Number(savedVolume) || 0));
     setVolume(initialVolume);
+    setVoicePreference(localStorage.getItem("puente-voice-uri") ?? "openai:coral");
     setPlaybackVolume(initialVolume);
     if (audio.current) audio.current.volume = initialVolume;
     setSegmented(localStorage.getItem("puente-segment-fallback") === "on");
@@ -256,17 +262,10 @@ export default function Puente() {
     finally { setBusy(false); }
   }
 
+  const token = async () => (await db?.auth.getSession())?.data.session?.access_token;
+
   async function ai<T>(operation: string, payload: object, signal?: AbortSignal): Promise<T> {
-    const session = (await db?.auth.getSession())?.data.session;
-    if (!session) throw new Error(t("Your session is unavailable. Reload to reconnect.", "Tu sesión no está disponible. Recargá para reconectar."));
-    const response = await fetch("/api/puente", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
-      body: JSON.stringify({ operation, ...payload }), signal,
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error);
-    return result;
+    return (await communicationRequest("", { operation, ...payload }, token, signal)).json();
   }
 
   async function summarize(session: Session) {
@@ -283,9 +282,8 @@ export default function Puente() {
     }
     const id = draftId.current ?? (draftId.current = crypto.randomUUID());
     const recorded = Array.from(segments.current.values()).sort((a, b) => a.start_ms - b.start_ms);
-    const { error } = await db.rpc("puente_save_session", {
-      p_id: id, p_language: language, p_source: transcript.source, p_translation: transcript.translation,
-      p_segments: recorded.length ? recorded : [{ start_ms: 0, ...transcript }],
+    const { error } = await persistMemory(db, { id, language, ...transcript,
+      segments: recorded.length ? recorded : [{ start_ms: 0, ...transcript }],
     });
     if (error) throw new Error(t("Could not save. You can retry.", "No se pudo guardar. Podés reintentar."));
     const session = await readSavedSession(id);
@@ -304,9 +302,7 @@ export default function Puente() {
     const id = crypto.randomUUID();
     const source = recorded.map((segment) => segment.source).join("\n");
     const translation = recorded.map((segment) => segment.translation).join("\n");
-    const payload = { p_id: id, p_language: roomLanguage, p_source: source, p_translation: translation, p_segments: recorded };
-    const first = await db.rpc("puente_save_room_memory", { ...payload, p_room: roomId });
-    const { error } = first.error?.code === "PGRST202" ? await db.rpc("puente_save_session", payload) : first;
+    const { error } = await persistMemory(db, { roomId, id, language: roomLanguage, source, translation, segments: recorded });
     if (error) throw new Error(t("Could not save this conversation.", "No se pudo guardar esta conversación."));
     const session = await readSavedSession(id);
     showSavedSession(session);
@@ -315,6 +311,8 @@ export default function Puente() {
 
   async function finish(warning?: string) {
     acceptingSpeech.current = false;
+    setOriginalLevel(0);
+    setOriginalVolume(0);
     stopPlayback();
     audio.current?.pause();
     const end = capture.current;
@@ -347,6 +345,7 @@ export default function Puente() {
     setOutputIssue(false);
     resetDraft();
     setDetected("");
+    setOriginalLevel(0);
     elapsedCaptureMs.current = 0;
     setElapsedSeconds(0);
     setProcessing(false);
@@ -355,29 +354,17 @@ export default function Puente() {
     const controller = new AbortController();
     abort.current = controller;
     let fallback = segmented || !window.RTCPeerConnection;
-    const beginSegments = () => recordSegments(
+    const beginSegments = (offset = 0) => recordSegments(
         async (blob, start_ms) => {
-          const session = (await db?.auth.getSession())?.data.session;
-          if (!session) throw new Error(t("Your session expired.", "Tu sesión venció."));
-          const payload = new FormData();
-          payload.set("audio", blob, "segment.wav");
-          payload.set("language", language);
           setProcessing(true);
           try {
-            const response = await fetch("/api/puente/audio", {
-              method: "POST", headers: { Authorization: `Bearer ${session.access_token}` },
-              body: payload, signal: controller.signal,
-            });
-            const result = await response.json();
-            if (!response.ok) throw new Error(response.status === 429
-              ? t("Audio translation limit reached.", "Alcanzaste el límite de traducción de audio.")
-              : t("Could not translate this audio segment.", "No se pudo traducir este segmento de audio."));
-            if (controller.signal.aborted || !result.source?.trim()) return;
-            const { source, translation, sourceLanguage } = result;
+            const { source, translation, sourceLanguage } = await audioSegment(blob, language, token, controller.signal);
+            if (controller.signal.aborted || !source.trim()) return;
             if (sourceLanguage) setDetected(sourceLanguage);
             if (audioEnabled.current && acceptingSpeech.current && translation) queueSpeech(translation, true);
             const current = data.current;
-            segments.current.set(start_ms, { start_ms, source, translation });
+            const timestamp = Math.min(7_200_000, offset + start_ms);
+            segments.current.set(timestamp, { start_ms: timestamp, source, translation });
             setTranscript({
               source: [current.source, source].filter(Boolean).join("\n"),
               translation: [current.translation, translation].filter(Boolean).join("\n"),
@@ -387,7 +374,9 @@ export default function Puente() {
           }
         },
         (error) => {
-          const warning = error instanceof Error ? error.message : t("Audio processing interrupted.", "Se interrumpió el procesamiento de audio.");
+          const warning = error instanceof CommunicationError && error.status === 429
+            ? t("Audio translation limit reached.", "Alcanzaste el límite de traducción de audio.")
+            : t("Audio processing interrupted.", "Se interrumpió el procesamiento de audio.");
           if ((data.current.source || data.current.translation) && capture.current) void finish(warning);
           else {
             setMessage(warning);
@@ -396,12 +385,13 @@ export default function Puente() {
             setStatus("idle");
           }
         },
-        controller.signal, { context: outputContext(), level: setMicLevel },
+        controller.signal, { context: outputContext(), level: setMicLevel, skipSilence: true, monitor: true },
       );
     try {
       const rtc = new AbortController();
+      let reconnecting = false;
       capture.current = fallback ? await beginSegments() : await listen(
-        async () => (await ai<{ value: string }>("live", { language })).value,
+        async () => (await ai<{ value: string }>("live", { language }, controller.signal)).value,
         audio.current,
         (side, delta, elapsedMs) => {
           const current = data.current[side];
@@ -416,16 +406,33 @@ export default function Puente() {
           if (current.length + delta.length >= 90_000) void finish();
         },
         () => {
-          if (capture.current) {
-            localStorage.setItem("puente-segment-fallback", "on");
-            setSegmented(true);
-            void finish(t("Realtime disconnected. Use segment captions for the next recording.", "Se cortó Realtime. Usá subtítulos por segmentos en la próxima grabación."));
-          } else {
-            rtc.abort();
-          }
+          if (reconnecting) return;
+          const previous = capture.current;
+          if (!previous) { rtc.abort(); return; }
+          reconnecting = true;
+          rtc.abort();
+          localStorage.setItem("puente-segment-fallback", "on");
+          setSegmented(true);
+          setStatus("recovering");
+          setMessage(t("Realtime disconnected. Reconnecting with segments…", "Se cortó Realtime. Reconectando por segmentos…"));
+          void beginSegments(Date.now() - liveStarted.current).then((recovered) => {
+            if (controller.signal.aborted || capture.current !== previous) {
+              void recovered.stop();
+              return;
+            }
+            capture.current = recovered;
+            setOriginalLevel(0);
+            recovered.pause(pausedByUser.current);
+            setStatus(pausedByUser.current ? "paused" : "listening");
+            if (timer.current) clearTimeout(timer.current);
+            timer.current = setTimeout(() => void finish(), 150_000);
+            setMessage(t("Recovered with segment captions.", "La escucha continúa por segmentos."));
+          }).catch(() => {
+            if (capture.current === previous) void finish(t("Connection lost. Captions already received were preserved.", "Se perdió la conexión. Se conservaron los subtítulos recibidos."));
+          });
         },
         AbortSignal.any([controller.signal, rtc.signal]),
-        { context: outputContext(), level: setMicLevel, outputBlocked: () => {
+        { context: outputContext(), level: setMicLevel, monitor: true, outputBlocked: () => {
           if (audioEnabled.current) setOutputIssue(true);
         } },
       ).catch(async (error) => {
@@ -563,6 +570,12 @@ export default function Puente() {
               </select>
             </label>
             <label className="check"><input type="checkbox" checked={audioOn} onChange={(event) => updateVoice(event.target.checked)} />{t("Play translated voice", "Reproducir voz traducida")}</label>
+            <label>{t("Synthesized voice", "Voz sintética")}<select value={voicePreference.startsWith("openai:") ? voicePreference : "openai:coral"} onChange={(event) => {
+              setVoicePreference(event.target.value);
+              localStorage.setItem("puente-voice-uri", event.target.value);
+            }}>
+              {["coral", "alloy", "marin", "cedar"].map((voice) => <option key={voice} value={`openai:${voice}`}>{voice}</option>)}
+            </select></label>
             <label>{t("Voice volume", "Volumen de voz")} <span>{Math.round(volume * 100)}%</span>
               <input type="range" min="0" max="1" step="0.05" value={volume} onChange={(event) => {
                 const next = Number(event.target.value);
@@ -577,6 +590,7 @@ export default function Puente() {
             {voicePlaying && <p role="status">{t("Playing test voice…", "Reproduciendo voz de prueba…")}</p>}
             {outputWarning}
             <p className="muted">{t("Translated voices are AI-generated.", "Las voces traducidas se generan con IA.")}</p>
+            {process.env.NODE_ENV === "development" && <a href="/diagnostics">{t("Communication diagnostics", "Diagnóstico de comunicación")}</a>}
             <p className="muted">{t("Microphone audio is sent for translation only with your permission. Sessions save text and notes.", "El audio del micrófono se envía para traducir solo con tu permiso. Las sesiones guardan texto y notas.")}</p>
             {auth?.user.email && <p>{auth.user.email}</p>}
             {auth?.user.is_anonymous && <p className="notice">{t("Your guest history is tied to this browser. Clearing browser data or switching devices can make it inaccessible.", "Tu historial de invitado está vinculado a este navegador. Si borrás sus datos o cambiás de dispositivo, podés perder el acceso.")}</p>}
@@ -607,6 +621,12 @@ export default function Puente() {
                 <label className="check"><input type="checkbox" checked={consent} disabled={active} onChange={(e) => setConsent(e.target.checked)} />{t("Everyone involved has agreed to have their speech sent to OpenAI for translation.", "Todas las personas involucradas aceptaron que su voz se envíe a OpenAI para traducirla.")}</label>
                 <label className="check"><input type="checkbox" checked={audioOn} onChange={(event) => updateVoice(event.target.checked)} />
                   {t("Play AI-generated voice · use headphones", "Reproducir voz generada por IA · usá auriculares")}</label>
+                {status === "listening" && <label>{t("Original microphone monitor · headphones only", "Monitoreo original del micrófono · solo con auriculares")}
+                  <input type="range" min="0" max="1" step="0.1" value={originalVolume} onChange={(event) => {
+                    const level = Number(event.target.value);
+                    setOriginalLevel(level);
+                    setOriginalVolume(level);
+                  }} /></label>}
                 {outputWarning}
                 {outputIssue && audioOn && !segmented && <div><button onClick={() => { updateVoice(true); }}>{t("Enable sound", "Habilitar sonido")}</button></div>}
                 <p className="muted">{t("Source", "Origen")} · {detected
@@ -638,7 +658,8 @@ export default function Puente() {
                     }}>{status === "paused" ? t("Resume", "Reanudar") : t("Pause", "Pausar")}</button>
                     <button className="primary" onClick={() => void finish()}>{t("Stop and save", "Detener y guardar")}</button>
                   </>}
-                  <span role="status" className="muted">{status === "connecting" ? t("Connecting…", "Conectando…") : status === "finishing" ? t("Processing and saving…", "Procesando y guardando…") : status === "paused" ? t("Paused", "En pausa") : processing ? t("Translating…", "Traduciendo…") : status === "listening" ? t("● Listening", "● Escuchando") : ""}</span>
+                  {status === "recovering" && <button className="primary" onClick={() => void finish()}>{t("Stop and save", "Detener y guardar")}</button>}
+                  <span role="status" className="muted">{status === "recovering" ? t("Reconnecting…", "Reconectando…") : status === "connecting" ? t("Connecting…", "Conectando…") : status === "finishing" ? t("Processing and saving…", "Procesando y guardando…") : status === "paused" ? t("Paused", "En pausa") : processing ? t("Translating…", "Traduciendo…") : status === "listening" ? t("● Listening", "● Escuchando") : ""}</span>
                 </div>
               </> : <>
                 <label>{t("Original text", "Texto original")}<textarea maxLength={6000} rows={5} disabled={busy || !!draft.translation} value={draft.source} onChange={(e) => setTranscript({ source: e.target.value, translation: "" })} /></label>

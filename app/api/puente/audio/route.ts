@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
-import { isLanguage, languages } from "../../../../lib/languages";
-import { openAIError } from "../../../../lib/openai-diagnostics";
+import { isLanguage } from "../../../../lib/languages";
+import { CommunicationProvider, ProviderError } from "../../../../lib/communication-provider";
 
 const json = Response.json;
 const maxBytes = 2_600_000;
@@ -48,55 +47,20 @@ export async function POST(request: Request) {
     if (error) throw new Error("Quota lookup failed");
     if (!allowed) return json({ error: "Audio translation rate limit reached." }, { status: 429 });
 
-    const headers = {
-      Authorization: `Bearer ${key}`,
-      "OpenAI-Safety-Identifier": createHash("sha256").update(user.id).digest("hex"),
-    };
+    const provider = new CommunicationProvider(key, user.id);
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(48_000)]);
-    const upload = new FormData();
-    upload.set("file", audio, "segment.wav");
-    upload.set("model", "gpt-transcribe");
-    const transcribed = await fetch("https://api.openai.com/v1/audio/transcriptions", {
-      method: "POST", headers, body: upload, signal,
-    });
-    if (!transcribed.ok) {
-      await openAIError(transcribed, "audio.transcription");
-      return json({ error: "Audio transcription failed." }, { status: 502 });
-    }
-    const { text } = await transcribed.json();
-    if (typeof text !== "string") throw new Error("Invalid transcription");
-    const source = text.trim();
-    if (!source || form?.get("purpose") === "transcribe") {
-      return json({ source, translation: "" }, { headers: { "Cache-Control": "no-store" } });
-    }
-
-    const translated = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "gpt-4.1-mini", store: false, max_output_tokens: 1200,
-        instructions: `Detect the language of the quoted audio transcript and translate it into ${languages[language]}. Return the detected source language as an ISO 639-1 code when available and the translation.`,
-        text: { format: { type: "json_schema", name: "audio_translation", strict: true, schema: {
-          type: "object", additionalProperties: false, required: ["sourceLanguage", "translation"],
-          properties: { sourceLanguage: { type: "string" }, translation: { type: "string" } },
-        } } },
-        input: JSON.stringify({ source }),
-      }),
-      signal,
-    });
-    if (!translated.ok) {
-      await openAIError(translated, "audio.translation");
-      return json({ error: "Segment translation failed." }, { status: 502 });
-    }
-    const result = await translated.json();
-    const output = result.output?.flatMap((item: { content?: { type: string; text?: string }[] }) =>
-      item.content ?? []).find((item: { type: string }) => item.type === "output_text")?.text;
-    if (result.status !== "completed" || typeof output !== "string") throw new Error("Invalid translation");
-    const { translation, sourceLanguage } = JSON.parse(output);
-    if (typeof translation !== "string") throw new Error("Invalid translation");
-    return json({ source, translation: translation.trim(),
-      sourceLanguage: typeof sourceLanguage === "string" && /^[a-z]{2}$/i.test(sourceLanguage) ? sourceLanguage : null }, { headers: { "Cache-Control": "no-store" } });
-  } catch {
+    const started = performance.now();
+    const source = await provider.transcribe(audio, signal);
+    const transcribedMs = Math.round(performance.now() - started);
+    const translated = source && form?.get("purpose") !== "transcribe"
+      ? await provider.detectAndTranslate(source, language, signal) : { translation: "", sourceLanguage: null };
+    const translatedMs = Math.max(0, Math.round(performance.now() - started) - transcribedMs);
+    return json({ source, ...translated }, { headers: {
+      "Cache-Control": "no-store",
+      "Server-Timing": `transcription;dur=${transcribedMs}, translation;dur=${translatedMs}`,
+    } });
+  } catch (error) {
+    if (error instanceof ProviderError) return json({ error: "Audio provider rejected the segment.", diagnostic: error.diagnostic }, { status: 502 });
     console.warn("[Puente OpenAI] audio segment failed before a usable response");
     return json({ error: "Could not process the audio segment." }, { status: 502 });
   }

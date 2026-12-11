@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
-import { isLanguage, languages } from "../../../../lib/languages";
-import { openAIError } from "../../../../lib/openai-diagnostics";
+import { isLanguage } from "../../../../lib/languages";
+import { CommunicationProvider, ProviderError } from "../../../../lib/communication-provider";
 
 const json = Response.json;
 export const maxDuration = 20;
@@ -35,27 +34,16 @@ export async function POST(request: Request) {
     if (error) return json({ error: "Voice quota unavailable." }, { status: 503 });
     if (!allowed) return json({ error: "Voice quota reached." }, { status: 429 });
 
-    const result = await fetch("https://api.openai.com/v1/audio/speech", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-        "OpenAI-Safety-Identifier": createHash("sha256").update(user.id).digest("hex"),
-      },
-      body: JSON.stringify({
-        model: "gpt-4o-mini-tts", voice: "coral", response_format: "mp3", input: body.text.trim(),
-        instructions: `Read the supplied text naturally in ${languages[language]}.`,
-      }),
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(12_000)]),
-    });
-    if (!result.ok) {
-      await openAIError(result, "voice.speech");
-      return json({ error: "Speech synthesis is unavailable." }, { status: 502 });
-    }
+    const voice = typeof body.voice === "string" && ["coral", "alloy", "marin", "cedar"].includes(body.voice) ? body.voice : "coral";
+    const provider = new CommunicationProvider(key, user.id);
+    const started = performance.now();
+    const result = await provider.speech(body.text.trim(), language,
+      AbortSignal.any([request.signal, AbortSignal.timeout(12_000)]), voice);
     return new Response(result.body, {
-      headers: { "Content-Type": "audio/mpeg", "Cache-Control": "private, no-store" },
+      headers: { "Content-Type": "audio/mpeg", "Cache-Control": "private, no-store",
+        "Server-Timing": `speech_headers;dur=${Math.round(performance.now() - started)}` },
     });
-  } catch {
-    return json({ error: "Could not synthesize voice." }, { status: 502 });
+  } catch (error) {
+    return json({ error: "Could not synthesize voice.", ...(error instanceof ProviderError && { diagnostic: error.diagnostic }) }, { status: 502 });
   }
 }

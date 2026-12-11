@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { cachedRoomTranslations } from "../../../lib/room-translation-cache";
-import { openAIError } from "../../../lib/openai-diagnostics";
+import { CommunicationProvider, ProviderError } from "../../../lib/communication-provider";
 import { isLanguage, languages, memoryFields } from "../../../lib/languages";
 
 const json = Response.json;
@@ -42,31 +41,14 @@ export async function POST(request: Request) {
       return data === true;
     };
     const limited = () => json({ error: "Usage limit reached. Try again later." }, { status: 429 });
-    const openAI = async (path: string, payload: object) => {
-      const response = await fetch(`https://api.openai.com/v1/${path}`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${aiKey}`,
-          "Content-Type": "application/json",
-          "OpenAI-Safety-Identifier": createHash("sha256").update(user.id).digest("hex"),
-        },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(45_000),
-      });
-      if (!response.ok) throw new Error(`OpenAI request failed (${response.status})`);
-      return response.json();
-    };
-    const respond = async (instructions: string, input: object, format?: object) => {
-      const result = await openAI("responses", {
-        model: "gpt-4.1-mini", store: false, instructions,
-        input: JSON.stringify(input), max_output_tokens: (operation === "translate" || operation === "room_translate") ? 6500 : 2400,
-        ...(format && { text: { format } }),
-      });
-      const output = result.output?.flatMap((item: { content?: { type: string; text?: string }[] }) =>
-        item.content ?? []).find((item: { type: string }) => item.type === "output_text")?.text;
-      if (!output || result.status !== "completed") throw new Error("AI output incomplete");
-      return output as string;
-    };
+    const provider = new CommunicationProvider(aiKey, user.id);
+    const respond = (instructions: string, input: object, format?: object) => provider.text(instructions, input, {
+      // Shared room translations continue even when the initiating client disconnects.
+      signal: operation === "room_translate" ? AbortSignal.timeout(45_000)
+        : AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]),
+      maxTokens: operation === "translate" || operation === "room_translate" ? 6500 : 2400,
+      format,
+    });
 
     if (operation === "room_translate" || operation === "room_summary") {
       const target = body.language;
@@ -131,34 +113,18 @@ export async function POST(request: Request) {
       }
       if (!await spend()) return limited();
       if (operation === "live") {
-        const session = {
-          model: "gpt-realtime-translate",
-          audio: {
-            input: { transcription: { model: "gpt-realtime-whisper" }, noise_reduction: null },
-            output: { language: target },
-          },
-        };
-        const mint = (expiry?: object) => fetch("https://api.openai.com/v1/realtime/translations/client_secrets", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${aiKey}`,
-            "Content-Type": "application/json",
-            "OpenAI-Safety-Identifier": createHash("sha256").update(user.id).digest("hex"),
-          },
-          body: JSON.stringify({ session, ...expiry }),
-          signal: AbortSignal.timeout(6000),
-        });
-        let response = await mint({ expires_after: { anchor: "created_at", seconds: 30 } });
-        if (!response.ok) {
-          const diagnostic = await openAIError(response, "realtime.client_secret");
-          if (response.status === 400 && (!diagnostic.param || diagnostic.param.startsWith("expires_after"))) {
-            response = await mint();
-          } else {
-            return json({ error: "Realtime credential unavailable.", diagnostic }, { status: 502 });
+        let response: Response;
+        const mint = (expires: boolean) => provider.realtimeSecret(target,
+          AbortSignal.any([request.signal, AbortSignal.timeout(6000)]), expires);
+        try {
+          try { response = await mint(true); }
+          catch (error) {
+            if (!(error instanceof ProviderError) || error.diagnostic.status !== 400 ||
+              (error.diagnostic.param && !error.diagnostic.param.startsWith("expires_after"))) throw error;
+            response = await mint(false);
           }
-        }
-        if (!response.ok) {
-          const diagnostic = await openAIError(response, "realtime.client_secret_without_expiry_override");
+        } catch (error) {
+          const diagnostic = error instanceof ProviderError ? error.diagnostic : { code: "realtime_unreachable" };
           return json({ error: "Realtime credential unavailable.", diagnostic }, { status: 502 });
         }
         const result = await response.json().catch(() => null);

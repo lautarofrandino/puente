@@ -1,14 +1,4 @@
-export function openMicrophone(signal: AbortSignal) {
-  return new Promise<MediaStream>((resolve, reject) => {
-    signal.throwIfAborted();
-    const cancel = () => reject(signal.reason);
-    signal.addEventListener("abort", cancel, { once: true });
-    void navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then((stream) => {
-      if (signal.aborted) stream.getTracks().forEach((track) => track.stop());
-      else resolve(stream);
-    }, reject).finally(() => signal.removeEventListener("abort", cancel));
-  });
-}
+import { monitorOriginal, openMicrophone } from "./audio-capture";
 
 export async function listen(
   secret: () => Promise<string>,
@@ -16,7 +6,7 @@ export async function listen(
   update: (side: "source" | "translation", delta: string, elapsedMs?: number) => void,
   disconnected: () => void,
   signal: AbortSignal,
-  options?: { context?: AudioContext; level: (level: number) => void; outputBlocked: () => void },
+  options?: { context?: AudioContext; level: (level: number) => void; outputBlocked: () => void; monitor?: boolean },
 ) {
   const stream = await openMicrophone(signal);
   const peer = new RTCPeerConnection();
@@ -26,9 +16,15 @@ export async function listen(
   let meter: ReturnType<typeof setInterval> | undefined;
   let source: MediaStreamAudioSourceNode | undefined;
   let analyser: AnalyserNode | undefined;
+  let stopMonitor: (() => void) | undefined;
+  let disconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
   function close() {
     if (meter) clearInterval(meter);
+    if (disconnectTimer) clearTimeout(disconnectTimer);
+    channel.onclose = null;
+    stopMonitor?.();
+    stopMonitor = undefined;
     source?.disconnect();
     analyser?.disconnect();
     options?.level(0);
@@ -47,6 +43,7 @@ export async function listen(
       input.fftSize = 256;
       const meterData = new Float32Array(input.fftSize);
       source.connect(input);
+      if (options.monitor) stopMonitor = monitorOriginal(source, options.context);
       meter = setInterval(() => {
         input.getFloatTimeDomainData(meterData);
         let sum = 0;
@@ -73,8 +70,12 @@ export async function listen(
       if (event.type === "session.input_transcript.delta") update("source", event.delta, elapsedMs);
       if (event.type === "session.output_transcript.delta") update("translation", event.delta, elapsedMs);
     };
+    const lost = () => { if (!closing && !signal.aborted) disconnected(); };
+    channel.onclose = lost;
     peer.onconnectionstatechange = () => {
-      if (peer.connectionState === "failed" && !closing) disconnected();
+      if (disconnectTimer) clearTimeout(disconnectTimer);
+      if (peer.connectionState === "failed") lost();
+      if (peer.connectionState === "disconnected") disconnectTimer = setTimeout(lost, 4000);
     };
     const offer = await peer.createOffer();
     await peer.setLocalDescription(offer);

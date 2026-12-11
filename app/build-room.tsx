@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ArrowUpRight, Copy, Plus, Send, Users } from "lucide-react";
 import { enqueueVoice, stopPlayback, unlockPlayback } from "../lib/playback";
+import { audioSegment, CommunicationError } from "../lib/communication-client";
 import { recordSegments } from "../lib/segment-capture";
 import { languages, type Language } from "../lib/languages";
 
@@ -297,20 +298,16 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
     setNotice("");
     try {
       const capture = await recordSegments(async (audio) => {
-        const { data: { session } } = await db.auth.getSession();
-        if (!session) throw new Error(t("Your session expired.", "Tu sesión venció."));
-        const body = new FormData();
-        body.set("audio", audio, "segment.wav");
-        body.set("language", language);
-        body.set("purpose", "transcribe");
-        const response = await fetch("/api/puente/audio", {
-          method: "POST", body, signal: controller.signal,
-          headers: { Authorization: `Bearer ${session.access_token}` },
-        });
-        if (!response.ok) throw new Error(response.status === 429
-          ? t("Audio translation limit reached.", "Alcanzaste el límite de traducción de audio.")
-          : t("Could not transcribe your message.", "No se pudo transcribir tu mensaje."));
-        const { source } = await response.json();
+        let source: string;
+        try {
+          ({ source } = await audioSegment(audio, language,
+            async () => (await db.auth.getSession()).data.session?.access_token, controller.signal, "transcribe"));
+        } catch (error) {
+          if (controller.signal.aborted) throw error;
+          throw new Error(error instanceof CommunicationError && error.status === 429
+            ? t("Audio translation limit reached.", "Alcanzaste el límite de traducción de audio.")
+            : t("Could not transcribe your message.", "No se pudo transcribir tu mensaje."));
+        }
         if (typeof source !== "string" || !source.trim()) throw new Error(t("No speech was detected.", "No se detectó voz."));
         if (!controller.signal.aborted) await sendMessage(source.trim().slice(0, 1200), "voice");
       }, (error) => {
@@ -419,13 +416,14 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
             else stopPlayback();
           }} />{t("Play new translated messages automatically · AI voice", "Reproducir mensajes nuevos traducidos · voz de IA")}</label>
           {translationRunning && <p className="muted" role="status">{t("Translating messages…", "Traduciendo mensajes…")}</p>}
-          {matchingVoices.length > 0 && <label>{t("Playback voice", "Voz de reproducción")}<select value={matchingVoices.some((entry) => entry.voiceURI === preferredVoice) ? preferredVoice : ""} onChange={(event) => {
+          <label>{t("Playback voice", "Voz de reproducción")}<select value={preferredVoice.startsWith("openai:") || matchingVoices.some((entry) => entry.voiceURI === preferredVoice) ? preferredVoice : ""} onChange={(event) => {
             setPreferredVoice(event.target.value);
             localStorage.setItem("puente-voice-uri", event.target.value);
           }}>
             <option value="">{t("Automatic", "Automática")}</option>
+            {["coral", "alloy", "marin", "cedar"].map((voice) => <option key={voice} value={`openai:${voice}`}>{voice}</option>)}
             {matchingVoices.map((entry) => <option value={entry.voiceURI} key={entry.voiceURI}>{entry.name}</option>)}
-          </select></label>}
+          </select></label>
           <div className="room-messages">
             {visibleMessages.length === 0 && <p className="muted">{t("Start the conversation.", "Empezá la conversación.")}</p>}
             {visibleMessages.map((entry) => <div key={entry.id} className="message-bubble">

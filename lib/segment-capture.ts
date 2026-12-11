@@ -1,4 +1,5 @@
-import { openMicrophone } from "./realtime";
+import { monitorOriginal, openMicrophone } from "./audio-capture";
+import { VoiceActivity } from "./voice-activity";
 
 const secondsPerSegment = 10;
 
@@ -29,17 +30,21 @@ export async function recordSegments(
   upload: (audio: Blob, startMs: number) => Promise<void>,
   onError: (error: unknown) => void,
   signal: AbortSignal,
-  options?: { context?: AudioContext; level: (level: number) => void },
+  options?: { context?: AudioContext; level: (level: number) => void; skipSilence?: boolean; monitor?: boolean },
 ) {
   const context = options?.context ?? new AudioContext({ sampleRate: 16_000 });
   let stream: MediaStream | undefined;
   let processor: ScriptProcessorNode | undefined;
+  let input: MediaStreamAudioSourceNode | undefined;
+  let output: GainNode | undefined;
+  let stopMonitor: (() => void) | undefined;
   let closed = false;
   let failed = false;
   let paused = false;
   let queue = Promise.resolve();
   let pending = 0;
   const sampleRate = context.sampleRate;
+  const activity = new VoiceActivity(sampleRate);
   const samples = new Int16Array(sampleRate * secondsPerSegment);
   let length = 0;
   let position = 0;
@@ -52,6 +57,9 @@ export async function recordSegments(
       processor.onaudioprocess = null;
       processor.disconnect();
     }
+    stopMonitor?.();
+    input?.disconnect();
+    output?.disconnect();
     stream?.getTracks().forEach((track) => track.stop());
     options?.level(0);
     if (!options?.context) void context.close().catch(() => {});
@@ -66,14 +74,17 @@ export async function recordSegments(
 
   function flush() {
     if (!length || failed || signal.aborted) return;
+    const start = Math.round(position * 1000 / sampleRate);
+    const count = length;
+    position += count;
+    length = 0;
+    const voiced = activity.take();
+    if (options?.skipSilence && !voiced) return;
     if (pending >= 3) {
       fail(new Error("Audio processing is too slow. Captured captions can still be saved."));
       return;
     }
-    const start = Math.round(position * 1000 / sampleRate);
-    const audio = wave(samples.subarray(0, length), sampleRate);
-    position += length;
-    length = 0;
+    const audio = wave(samples.subarray(0, count), sampleRate);
     pending++;
     queue = queue.then(async () => {
       if (!signal.aborted && !failed) await upload(audio, start);
@@ -100,11 +111,10 @@ export async function recordSegments(
       if (paused) return;
       const frame = event.inputBuffer.getChannelData(0);
       const now = performance.now();
+      const level = activity.observe(frame);
       if (options && now - lastMeter > 100) {
         lastMeter = now;
-        let sum = 0;
-        for (let i = 0; i < frame.length; i += 16) sum += frame[i] * frame[i];
-        options.level(Math.min(1, Math.sqrt(sum / Math.ceil(frame.length / 16)) * 5));
+        options.level(level);
       }
       for (const sample of frame) {
         if (closed) break;
@@ -113,8 +123,9 @@ export async function recordSegments(
         if (length === samples.length) flush();
       }
     };
-    const source = context.createMediaStreamSource(stream);
-    const silent = context.createGain();
+    const source = input = context.createMediaStreamSource(stream);
+    if (options?.monitor) stopMonitor = monitorOriginal(source, context);
+    const silent = output = context.createGain();
     silent.gain.value = 0;
     source.connect(processor);
     processor.connect(silent);
