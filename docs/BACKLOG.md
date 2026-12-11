@@ -15,3 +15,10 @@
 2. Prove same-language translation reuse and membership isolation using independent browsers. Add a distributed cache after measuring instance-local hit rate and cost.
 3. Publish a staging preview with independent Supabase state and exercise guest and member transitions.
 4. Implement profile privacy and blocking before exposing Explore. Build navigation entries only when their underlying workflows can be used.
+
+## Candidata CONNECTION
+
+- Implementados en rama: marca y navegación P0, perfil privado y vinculación de identidad, invitaciones revocables con caducidad, control de origen y micrófono, momentos, exportación/edición de Memoria y citas de segmentos.
+- Próximo gate: aplicar el esquema únicamente en staging y ejecutar el SQL transaccional, el smoke real y la matriz de micrófono/voz/latencia. Comprobar enlaces anteriores y que los invitados convierten la misma identidad.
+- Pendientes P0: eliminación integral de cuenta con política de contenido compartido, administración avanzada de canales y roles, y preguntas durante captura sin guardar. La voz de proveedor requiere migración del modelo antes de su fecha de retirada.
+- P1 oculto hasta confirmar P0: Explore, descubrimiento de perfiles, conexiones sociales, comunidades, moderación y voz grupal simultánea.

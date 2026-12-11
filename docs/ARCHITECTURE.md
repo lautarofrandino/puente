@@ -30,3 +30,11 @@ The existing browser-to-OpenAI WebRTC path is useful for personal interpretation
 Index only authorized transcripts, marked moments and room artifacts. Carry source ID and position through retrieval and citations. Guest memory starts private, and deleting a source removes its index and graph edges. Generate knowledge relationships from authorized sources with provenance and user correction. Treat retrieved content as untrusted data and keep assistant writes as drafts until accepted.
 
 Discovery starts with opt-in interests, languages and project goals. Rank by explicit overlap, membership visibility and mutual blocks. Keep moderation records in a restricted schema and make reporting available before discovery is exposed.
+
+## CONNECTION candidate
+
+The provisional brand is a display-layer change. The existing repository, app/API paths, Supabase data, and historic PUENTE credit are preserved. The shared engine remains the future AION integration seam; no AION repository or database is involved.
+
+Identity preferences are stored in the owner's `connection_profiles` row. Staging must confirm the email upgrade path preserves the guest's user ID. The existing room membership table remains the trust boundary. Rooms require a permanent identity, and the owner issues a random 24-hour invitation, with one active invitation per room. Joining and revocation serialize on the room row. Room data, presence and AI read authorization reuse the existing membership function. Revocation blocks future joins; already granted membership is independent.
+
+Bookmarks are captured as session-relative millisecond offsets. The save RPC writes event text, segments and bookmarks transactionally through existing owner policies. Assistant citations are filtered to the authorized segments actually supplied to the model. The prompt treats captured content as evidence. Room decisions share existing Realtime and RLS through the board table.
