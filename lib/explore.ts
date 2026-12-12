@@ -2,12 +2,14 @@ import type { Language, Session } from "./languages";
 
 export type EventInfo = { name: string; date: string };
 export type ExploreMeta = {
+  listening?: ListeningState;
   event: EventInfo;
   personal: string;
   origin: "mic" | "text";
   highlights: { ms: number; excerpt: string }[];
 };
 export type ExploreDraft = {
+  revision?: string;
   id: string; language: Language; event: EventInfo; personal: string; moments: number[];
   source: string; translation: string; elapsed: number;
   segments: { start_ms: number; source: string; translation: string }[];
@@ -53,9 +55,43 @@ export function readDraft(raw: string | null, valid: (code: unknown) => code is 
       typeof value.source !== "string" || typeof value.translation !== "string" ||
       typeof value.event?.name !== "string" || typeof value.event.date !== "string" ||
       typeof value.personal !== "string" || !Number.isInteger(value.elapsed) || value.elapsed < 0 ||
-      !Array.isArray(value.moments) || value.moments.length > 50 || !value.moments.every((ms: number) => Number.isInteger(ms) && ms >= 0 && ms <= 7200000) ||
+      !Array.isArray(value.moments) || value.moments.length > 50 || !value.moments.every((ms: number) => Number.isInteger(ms) && ms >= 0 && ms <= 10800000) ||
       !Array.isArray(value.segments) || !value.segments.every((row: ExploreDraft["segments"][number]) =>
         Number.isInteger(row.start_ms) && typeof row.source === "string" && typeof row.translation === "string")) return null;
     return value;
   } catch { return null; }
+}
+
+// The base session columns are bounded to 90k characters and segment timestamps
+// to two hours. Keep a lossless timed track for long events in the owner's JSON.
+export type ListeningState = {
+  revision: string;
+  pending: boolean;
+  elapsed: number;
+  segments: ExploreDraft["segments"];
+};
+export const listeningLimit = 3 * 60 * 60;
+export const renewalMs = 46 * 60_000;
+
+export function listeningRow(draft: ExploreDraft, revision: string, pending: boolean) {
+  const {id,language,event,personal,elapsed,segments,moments} = draft;
+  const listening = {revision,pending,elapsed,segments};
+  const explore: ExploreMeta = { event, personal, origin:"mic", highlights:highlights(moments,segments), listening };
+  return {id,language,kind:"event",source:Array.from(draft.source).slice(0,90000).join(""),
+    translation:Array.from(draft.translation).slice(0,90000).join(""),notes:{explore}};
+}
+
+export function expandListening(item: Session): Session {
+  const track = item.notes?.explore?.listening;
+  if (!track?.segments?.length) return item;
+  return {...item,source:track.segments.map(s=>s.source).join(""),translation:track.segments.map(s=>s.translation).join("")};
+}
+
+export function cloudDraft(item: Session): ExploreDraft | null {
+  const meta = item.notes?.explore;
+  const track = meta?.listening;
+  if (!meta || !track?.pending) return null;
+  const {source,translation} = expandListening(item);
+  return {id:item.id,language:item.language,source,translation,event:meta.event,personal:meta.personal,
+    elapsed:track.elapsed,segments:track.segments,moments:meta.highlights.map(h=>h.ms),revision:track.revision};
 }

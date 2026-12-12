@@ -19,13 +19,13 @@ export default function ExploreHome({sessions, t, begin, open, recover, discard}
     .some(text => text?.toLowerCase().includes(search.toLowerCase().trim())));
   const learning = filtered.filter(s => s.notes?.keyPoints?.length);
   const row = (item: Session) => <button key={item.id} className="explore-record" onClick={() => open(item)}>
-    <span>{item.notes?.title || item.notes?.explore?.event.name || t("Session","Sesión")}
+    <span>{item.notes?.explore?.listening?.pending && t("Draft · ","Borrador · ")}{item.notes?.title || item.notes?.explore?.event.name || t("Session","Sesión")}
       <small>{new Date(item.created_at).toLocaleString(t("en","es"))}</small></span><ArrowRight size={17}/>
   </button>;
   return <section className="explore-home stack">
     <h1>{t("Explore","Explorar")}</h1>
-    {recover && <div className="notice stack"><strong>{t("Unfinished session on this device","Sesión sin finalizar en este dispositivo")}</strong>
-      <div className="actions"><button onClick={recover}>{t("Review draft","Revisar borrador")}</button><button onClick={discard}>{t("Discard","Descartar")}</button></div></div>}
+    {recover && <div className="notice stack"><strong>{t("Unfinished listening session","Sesión de escucha sin finalizar")}</strong>
+      <div className="actions"><button onClick={recover}>{t("Review draft","Revisar borrador")}</button><button onClick={discard}>{t("Remove local copy","Eliminar copia local")}</button></div></div>}
     <button className="explore-start" onClick={() => begin("mic",emptyEvent)}>
       <Headphones size={32}/><span>{t("Start listening","Comenzar a escuchar")}<small>{t("Translated captions and audio for classes and talks","Subtítulos y audio traducidos para clases y conferencias")}</small></span><ArrowRight/>
     </button>

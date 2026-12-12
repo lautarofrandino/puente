@@ -31,7 +31,7 @@ export async function recordSegments(
   upload: (audio: Blob, startMs: number, audioDurationMs: number) => Promise<void>,
   onError: (error: unknown) => void,
   signal: AbortSignal,
-  options?: { context?: AudioContext; level: (level: number) => void; skipSilence?: boolean; monitor?: boolean; deviceId?: string; phrases?: boolean },
+  options?: { inputStream?: MediaStream; maxPending?: number; context?: AudioContext; level: (level: number) => void; skipSilence?: boolean; monitor?: boolean; deviceId?: string; phrases?: boolean },
 ) {
   const context = options?.context ?? new AudioContext({ sampleRate: 16_000 });
   let stream: MediaStream | undefined;
@@ -101,7 +101,7 @@ export async function recordSegments(
     length = 0;
     const voiced = activity.take();
     if (options?.skipSilence && !voiced) return;
-    if (pending >= 3) {
+    if (pending >= (options?.maxPending ?? 3)) {
       fail(new Error("Audio processing is too slow. Captured captions can still be saved."));
       return;
     }
@@ -129,7 +129,7 @@ export async function recordSegments(
     signal.throwIfAborted();
     const resumed = context.resume();
     void resumed.catch(() => {});
-    stream = await openMicrophone(signal, options?.deviceId);
+    stream = options?.inputStream?.clone() ?? await openMicrophone(signal, options?.deviceId);
     let resumeTimeout: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([resumed, new Promise<never>((_, reject) => {

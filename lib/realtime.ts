@@ -16,19 +16,27 @@ export async function listen(
   update: (side: "source" | "translation", delta: string, elapsedMs?: number) => void,
   disconnected: () => void,
   signal: AbortSignal,
-  options?: { context?: AudioContext; level: (level: number) => void; outputBlocked: () => void; firstAudio?: () => void; audioActivity?: (audible: boolean) => void; monitor?: boolean; deviceId?: string },
+  options?: { standby?: boolean; inputStream?: MediaStream; context?: AudioContext; level: (level: number) => void; outputBlocked: () => void; firstAudio?: () => void; audioActivity?: (audible: boolean) => void; monitor?: boolean; deviceId?: string },
 ) {
   const peer = new RTCPeerConnection();
   let channel: RTCDataChannel;
   let stream: MediaStream;
   try {
     channel = peer.createDataChannel("oai-events");
-    stream = await openMicrophone(signal, options?.deviceId);
+    stream = options?.inputStream?.clone() ?? await openMicrophone(signal, options?.deviceId);
+    if (options?.standby) stream.getAudioTracks().forEach(track=>{track.enabled=false;});
   } catch (error) {
     peer.close();
     throw error;
   }
   const transcript = realtimeTranscriptEvents();
+  let activated = !options?.standby;
+  let incoming: MediaStream | undefined;
+  function attach() {
+    if (!activated || !incoming || closed) return;
+    audio.srcObject = incoming;
+    void audio.play().catch(() => options?.outputBlocked());
+  }
   let closed = false;
   let closing = false;
   let drained: (() => void) | undefined;
@@ -59,7 +67,7 @@ export async function listen(
     options?.level(0);
     stream.getTracks().forEach((track) => track.stop());
     peer.close();
-    audio.srcObject = null;
+    if (audio.srcObject === incoming) audio.srcObject = null;
   }
 
   try {
@@ -72,18 +80,18 @@ export async function listen(
       input.fftSize = 256;
       const meterData = new Float32Array(input.fftSize);
       source.connect(input);
-      if (options.monitor) stopMonitor = monitorOriginal(source, options.context);
+      if (activated && options.monitor) stopMonitor = monitorOriginal(source, options.context);
       meter = setInterval(() => {
         input.getFloatTimeDomainData(meterData);
         let sum = 0;
         for (const sample of meterData) sum += sample * sample;
-        options.level(Math.min(1, Math.sqrt(sum / meterData.length) * 5));
+        if (activated) options.level(Math.min(1, Math.sqrt(sum / meterData.length) * 5));
       }, 100);
     }
     peer.ontrack = ({ track, streams }) => {
       if (signal.aborted || closed) return;
       const received = streams[0] ?? new MediaStream([track]);
-      audio.srcObject = received;
+      incoming = received;
       if (options?.context && (options.audioActivity || (options.firstAudio && !firstAudioSeen))) {
         if (remoteMeter) clearInterval(remoteMeter);
         remoteSource?.disconnect();
@@ -116,7 +124,7 @@ export async function listen(
           }
         }, 50);
       }
-      void audio.play().catch(() => options?.outputBlocked());
+      attach();
     };
     channel.onmessage = ({ data }) => {
       if (closed || signal.aborted) return;
@@ -180,6 +188,12 @@ export async function listen(
     return {
       stop: async () => { await stop(); },
       drain: stop,
+      activate: (paused: boolean) => {
+        if (!activated && options?.monitor && source && options.context) stopMonitor = monitorOriginal(source,options.context);
+        activated = true;
+        stream.getAudioTracks().forEach(track=>{track.enabled=!paused;});
+        attach();
+      },
       pause: (paused: boolean) => {
         stream.getAudioTracks().forEach((track) => { track.enabled = !paused; });
       },

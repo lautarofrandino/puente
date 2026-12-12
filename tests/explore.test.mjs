@@ -104,3 +104,75 @@ test("controlled summary request preserves event metadata, excludes private note
   }
   assert.equal(requests,1);
 });
+
+test("three-hour event remains complete beyond the base columns, through cloud recovery and finalization",async()=>{
+  const helpers = createRequire(import.meta.url)("../lib/explore.ts");
+  const {listeningStore} = loadModule("../lib/listening-store.ts",{"./explore":helpers});
+  const track = Array.from({length:720},(_,i)=>({start_ms:i*15000,source:"a".repeat(150)+i,translation:"b".repeat(150)+i}));
+  const draft = {id,event,segments:track,elapsed:10800,source:track.map(s=>s.source).join(""),
+    translation:track.map(s=>s.translation).join(""),personal:"revisar",moments:[10785000],language:"es"};
+  assert.equal(readDraft(JSON.stringify(draft),isLanguage).moments[0],10785000);
+  let row, inserts=0, dropped=true;
+  const db={from(name){
+    assert.equal(name,"puente_sessions");
+    let change, filters={},insert=false;
+    return {
+      insert(v){insert=true;change=v;inserts++;return this;},update(v){change=v;return this;},
+      select(){return this;},eq(k,v){filters[k]=v;return this;},
+      async maybeSingle(){
+        if(insert && row) return {error:{code:"23505"}};
+        if(!insert){
+          assert.equal(filters.owner_id,"owner");
+          assert.equal(filters.id,id);
+          if (filters["notes->explore->listening->>revision"]!==row.notes.explore.listening.revision) return {data:null};
+        }
+        if(change) row={...row,...change};
+        if(dropped){dropped=false;return {error:{}};}
+        return {data:{id}};
+      }
+    };
+  }};
+  const writer=listeningStore(db,"owner");
+  await writer.write(draft);
+  assert.equal(row.source.length,90000);
+  const recovered=helpers.cloudDraft(row);
+  assert.equal(recovered.source,draft.source);
+  assert.equal(recovered.translation,draft.translation);
+  assert.deepEqual(recovered.moments,draft.moments);
+  const stale=listeningStore(db,"owner",recovered.revision);
+  await Promise.all([writer.write(draft),writer.write(draft,true),writer.write(draft)]);
+  await assert.rejects(stale.write(draft));
+  assert.equal(inserts,1);
+  assert.equal(helpers.cloudDraft(row),null);
+  assert.equal(helpers.expandListening(row).source,draft.source);
+});
+
+test("analysis includes the final intervention beyond two hours and 90k characters without sending personal notes",async()=>{
+  const track=Array.from({length:720},(_,i)=>({start_ms:i*15000,source:"a".repeat(150)+i,translation:"Hola"}));
+  const session={id,language:"es",source:"short",translation:"",notes:{explore:{personal:"private",listening:{segments:track,pending:true}}}};
+  let spent=0;
+  const db={auth:{getUser:async()=>({data:{user:{id:"owner"}}})},rpc:async()=>{spent++;return {data:true};},
+    from(){let patch;return {select(){return this;},eq(){return this;},is(){return this;},update(v){patch=v;return this;},
+      maybeSingle:async()=>({data:Object.assign(session,patch)})};}};
+  class Provider {async text(_,input){
+    const evidence=input.transcript??input.evidence;
+    assert.equal(evidence.length,720);
+    assert.ok(evidence.at(-1).text.endsWith("719"));
+    assert.ok(!JSON.stringify(input).includes("private"));
+    return JSON.stringify(input.question?{answer:"Sí",positions:[719,721]}:{summary:"Resumen"});
+  }}
+  const {POST}=loadModule("../app/api/puente/route.ts",{
+    "@supabase/supabase-js":{createClient:()=>db},"../../../lib/room-translation-cache":{},
+    "../../../lib/communication-provider":{CommunicationProvider:Provider},
+    "../../../lib/languages":createRequire(import.meta.url)("../lib/languages.ts")
+  },{NEXT_PUBLIC_SUPABASE_URL:"fixture",NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:"fixture",OPENAI_API_KEY:"fixture"});
+  const call=operation=>POST(new Request("https://example.invalid",{method:"POST",headers:{authorization:"Bearer fixture"},
+    body:JSON.stringify({operation,id,question:"¿Final?"})}));
+  assert.equal((await call("summarize")).status,409);
+  session.notes.explore.listening.pending=false;
+  assert.equal((await call("summarize")).status,200);
+  assert.deepEqual((await (await call("ask")).json()).citations,[{sessionId:id,position:719,startMs:10785000}]);
+  track[0].source="x".repeat(500001);
+  assert.equal((await call("ask")).status,413);
+  assert.equal(spent,2);
+});
