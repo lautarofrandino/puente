@@ -1123,7 +1123,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
               <h2>{t("Use a verified account", "Usá una cuenta verificada")}</h2>
               <p>{t("Link an email to open private conversations and spaces while keeping your guest memories.", "Vinculá un correo para abrir conversaciones y espacios sin perder los recuerdos de invitado.")}</p>
               <div><button className="primary" onClick={() => switchView("settings")}>{t("Open account settings", "Abrir ajustes de cuenta")}</button></div>
-            </section> : view === "build" ? <BuildRoom key={`${view}:${auth.user.id}`} db={db} userId={auth.user.id} ai={ai} t={t} defaultLanguage={language} preferences={preferences} onSave={saveRoomConversation} /> : view === "live" ? !exploreOpen ?
+            </section> : view === "build" ? <BuildRoom key={`${view}:${auth.user.id}`} db={db} userId={auth.user.id} ai={ai} t={t} defaultLanguage={language} preferences={preferences} profileName={profileName} updatePreferences={changePreferences} onSave={saveRoomConversation} /> : view === "live" ? !exploreOpen ?
               <ExploreHome sessions={history} t={t} open={item => { const pending = cloudDraft(item); if (pending) reviewDraft(pending); else openSession(item); }} begin={beginExplore}
                 recover={recovery ? () => reviewDraft(recovery) : undefined} discard={() => {
                   if (window.confirm(t("Delete the draft from this device?", "¿Eliminar el borrador de este dispositivo?"))) { discardRecovery(); setMessage(""); }

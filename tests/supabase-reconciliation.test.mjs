@@ -7,7 +7,7 @@ const reconciliation = readFileSync(new URL('../supabase/reconciliation/20261211
 const diagnostic = readFileSync(new URL('../supabase/tests/puente_remote_schema_diagnostic.sql', import.meta.url), 'utf8');
 
 test('reconciliation covers all 17 migrations in order', () => {
-  const migrations = readdirSync(migrationsDir).filter((file) => file.endsWith('.sql')).sort();
+  const migrations = readdirSync(migrationsDir).filter((file) => file.startsWith('20261211') && file.endsWith('.sql')).sort();
   assert.equal(migrations.length, 17);
   const included = [...reconciliation.matchAll(/^-- ===== (.+\.sql) =====$/gm)].map((match) => match[1]);
   assert.deepEqual(included, migrations);

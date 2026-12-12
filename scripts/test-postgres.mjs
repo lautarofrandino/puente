@@ -71,6 +71,10 @@ try {
       sql(db, read('tests/' + test + '.sql'));
     }
     sql(db, read('tests/local/voice.sql'));
+    sql(db, 'update auth.users set is_anonymous=false;');
+    sql(db, read('migrations/20261212010000_build.sql'));
+    sql(db, read('migrations/20261212010000_build.sql'));
+    sql(db, read('tests/local/build.sql'));
     if (db === 'partial') {
       console.log('Testing rollback on incompatible task default');
       sql(db, "alter table puente_room_tasks alter column kind set default 'idea'; revoke insert(kind) on puente_room_tasks from authenticated;");

@@ -7,7 +7,7 @@ const migrations = new URL('migrations/', root);
 const guest = '20261211150000_puente_guest_connections.sql';
 
 export function reconciliation() {
-  const files = readdirSync(migrations).filter(f => f.endsWith('.sql')).sort();
+  const files = readdirSync(migrations).filter(f => f.startsWith('20261211') && f.endsWith('.sql')).sort();
   if (files.length !== 17 || !files.includes(guest)) throw Error('Review migration chain before regenerating');
   const bodies = files.map(file => {
     const source = readFileSync(new URL(file, migrations), 'utf8').trim();

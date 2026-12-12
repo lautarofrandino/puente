@@ -22,3 +22,9 @@
 - Próximo gate: aplicar el esquema únicamente en staging y ejecutar el SQL transaccional, el smoke real y la matriz de micrófono/voz/latencia. Comprobar enlaces anteriores y que los invitados convierten la misma identidad.
 - Pendientes P0: eliminación integral de cuenta con política de contenido compartido, administración avanzada de canales y roles, y preguntas durante captura sin guardar. La voz de proveedor requiere migración del modelo antes de su fecha de retirada.
 - P1 oculto hasta confirmar P0: Explore, descubrimiento de perfiles, conexiones sociales, comunidades, moderación y voz grupal simultánea.
+
+## Construir · Segunda etapa
+
+- Paginación independiente de canales, ideas y tareas. Reenvío idempotente ante confirmación perdida y resolución de ediciones concurrentes.
+- Citas comprobadas automáticamente, documentos compartidos con autorización específica y búsqueda en decisiones antiguas.
+- Interpretación simultánea, audio original con consentimiento, medición de latencia real y estabilidad prolongada. Ajustar animaciones y consumo después de probar en dispositivos.

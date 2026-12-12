@@ -1,3 +1,15 @@
+# PUENTE — 12 de diciembre de 2026
+
+## Fase 4 · Construir en validación
+
+Por indicación del usuario se avanzó con Construir mientras siguen pendientes las pruebas físicas de Conectar y Explorar. Las instrucciones de esperar de las entradas históricas quedan superadas. [Auditoría, funcionamiento, SQL y aceptación](BUILD.md). Próxima etapa prevista de Memoria e integración completa.
+
+En connection/development se implementaron Mis espacios, actividad y avance, Sala por turnos, Chat, Ideas, Tareas, traducciones del tablero, consultas de decisiones y propuestas de IA bajo confirmación. El esquema requiere solo la nueva 20261212010000_build.sql sobre la base reconciliada. No se aplicó SQL remoto. La cadena histórica de 17 archivos queda fijada al 11 de diciembre.
+
+Pasaron TypeScript, build, 76 pruebas locales, revisión de espacios y escaneo de secretos. Las pruebas con dobles y renderizado estático no validan Supabase, OpenAI, dispositivos ni entrega real. PostgreSQL 17 falló en initdb por shmget. Chrome terminó con 134 en about:blank. Pendientes aislamiento y sincronización reales, audio, UX y sesiones prolongadas.
+
+Se comenzó en main con En ya agregado al índice. Los reflogs de origin/main y origin/connection/development registran push de 8ddd9f0 que incluye d5eceba. El DNS bloqueó GitHub y Vercel. Sin comprobación remota actual ni despliegue de esta fase.
+
 # PUENTE — 11 de diciembre de 2026
 
 ## Fase 3.2 · Explorar en validación
