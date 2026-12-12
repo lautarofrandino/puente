@@ -1,5 +1,11 @@
 # PUENTE — 12 de diciembre de 2026
 
+## Fase 5 · Memoria e integración en validación
+
+Inicio, Conectar, Explorar y Construir confluyen en la biblioteca personal. Se añadió búsqueda por palabras y área, carga de páginas anteriores, contexto histórico del proyecto, revisión de borradores y comparación explícita de dos a seis transcripciones personales con fuentes navegables. La selección se verifica por propietario antes de consumir cuota. [Recorrido y pruebas pendientes](MEMORY.md).
+
+Pasaron TypeScript, build, 84 pruebas controladas, revisión de espacios y escaneo de secretos. Ocho pruebas nuevas cubren búsqueda, recuperación de fragmentos largos, atribución, selección inválida o ajena, borradores, citas y rutas de persistencia. Sin migración adicional ni cambios remotos. El DNS sigue bloqueando GitHub y Vercel. Sin pruebas de proveedor, navegador, dispositivos ni aislamiento real en esta fase. Siguiente paso de validación integral y UX en desarrollo confirmado. La migración de Construir continúa pendiente de prueba y aplicación.
+
 ## Fase 4 · Construir en validación
 
 Por indicación del usuario se avanzó con Construir mientras siguen pendientes las pruebas físicas de Conectar y Explorar. Las instrucciones de esperar de las entradas históricas quedan superadas. [Auditoría, funcionamiento, SQL y aceptación](BUILD.md). Próxima etapa prevista de Memoria e integración completa.

@@ -558,3 +558,15 @@ hr { width: 100%; margin: .2rem 0; border: 0; border-top: 1px solid var(--line);
 .project-fields > *, .project-board article { min-width: 0; overflow-wrap: anywhere; }
 .project-board article { border-top: 1px solid var(--line); padding-top: 1rem; }
 .project-board blockquote { border-left: 2px solid var(--blue); padding-left: .8rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.memory-origin { display:block; margin-top:.2rem; color:var(--blue); }
+.memory-layout .history { max-height:68vh; overflow:auto; scrollbar-color:var(--line) transparent; }
+.memory-layout .history button[aria-pressed=true] { border-color:var(--blue); background:#91a9e812; }
+.memory-layout article { scroll-margin-top:5rem; }
+.memory-sources { min-width:0; max-height:17rem; overflow:auto; padding:.8rem; border:1px solid var(--line); border-radius:12px; }
+.memory-sources legend { color:var(--blue); padding-inline:.4rem; }
+.memory-sources .check { align-items:flex-start; overflow-wrap:anywhere; }
+.memory-sources input { flex-shrink:0; }
+@media (max-width: 720px) {
+  .memory-layout:has(article) .history { max-height:36vh; }
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient, type Session as AuthSession } from "@supabase/supabase-js";
 import { isLanguage, languages, memoryFields, type Language, type Notes, type Session, type SessionKind } from "../lib/languages";
 import { listen } from "../lib/realtime";
@@ -12,6 +12,7 @@ import { clockLabel, localLanguage, listeningTimings, matchingTrack, shouldSpeak
 import { openMicrophone } from "../lib/audio-capture";
 import { audioSegment, communicationRequest, CommunicationError } from "../lib/communication-client";
 import type { ConversationCheckpoint } from "../lib/conversation-checkpoint";
+import { findMemories, memoryLabel, memoryTitle } from "../lib/memory-library";
 import { persistMemory } from "../lib/memory-adapter";
 import { describeBrowserVoice, describeVoiceError, type VoiceCode } from "../lib/voice-errors";
 import { enqueueVoice, outputContext, setPlaybackOutput, setPlaybackVolume, stopPlayback, unlockPlayback } from "../lib/playback";
@@ -47,7 +48,7 @@ const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 const db = url && key ? createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true } }) : null;
 const columns = "id, created_at, language, source, translation, notes";
 const categorizedColumns = `${columns}, kind, moments`;
-const conversationColumns = `${categorizedColumns}, conversation_meta`;
+const conversationColumns = `${categorizedColumns}, conversation_meta, room_context`;
 const blank = { source: "", translation: "" };
 type Segment = typeof blank & { start_ms: number; sourceLanguage?: string };
 
@@ -99,7 +100,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
   const audioOn = view === "live" ? sessionAutoplay ?? true : preferences.autoplay;
   const timings = useRef(listeningTimings());
   const [rtcPlaying,setRtcPlaying] = useState(false);
-  const [scope,setScope] = useState<"session"|"event"|"library">("session");
+  const [scope,setScope] = useState<"session"|"event"|"library"|"selection">("session");
   const audioEnabled = useRef(false);
   const [processing, setProcessing] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -124,9 +125,14 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
   const [message, setMessage] = useState("");
   const [draft, setDraft] = useState(blank);
   const [history, setHistory] = useState<Session[]>([]);
+  const [moreHistory,setMoreHistory]=useState(false);
+  const [historyState,setHistoryState]=useState<"loading"|"ready"|"error">("loading");
+  const [refreshHistory,setRefreshHistory]=useState(0);
+  const [compare,setCompare]=useState<string[]>([]);
   const [selected, setSelected] = useState<Session | null>(null);
   useEffect(()=>{
     setScope("session");
+    setCompare([]);
     setCitations([]);
     setAnswer("");
     setPartialAnswer(false);
@@ -267,6 +273,15 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
         if (timer.current) clearTimeout(timer.current);
         setStatus("idle");
         setHistory([]);
+        setSearch("");
+        setCategory("all");
+        setHomeQuestion("");
+        setEditingNotes(false);
+        setEditTitle("");
+        setEditSummary("");
+        setCompare([]);
+        setCitations([]);
+        setMoreHistory(false);
         setProfileName("");
         setPreferences(readPreferences(localStorage, navigator.languages));
         setSelected(null);
@@ -365,20 +380,27 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
     document.cookie = `${interfaceLocaleCookie}=${locale}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
   }, [es, preferencesReady]);
 
+  async function readHistoryPage(offset:number) {
+    if (!db || !owner || identity.current!==owner) throw Error(t("Check your session.","Revisá tu sesión."));
+    const query = (fields:string)=>db!.from("puente_sessions").select(fields)
+      .eq("owner_id",owner).order("created_at",{ascending:false}).order("id").range(offset,offset+100);
+    const first=await query(conversationColumns);
+    const categorized=first.error?.code==="42703" ? await query(categorizedColumns) : first;
+    const {data,error}=categorized.error?.code==="42703" ? await query(columns) : categorized;
+    if(error || identity.current!==owner) throw Error(t("Could not load history.","No se pudo cargar el historial."));
+    return {items:(data as unknown as Session[]).slice(0,100).map(expandListening),more:data.length>100};
+  }
+
   useEffect(() => {
-    if (!db || !auth || !["home", "memory", "assistant", "live"].includes(view)) return;
-    let cancelled = false;
-    const historyQuery = (fields: string) => db.from("puente_sessions").select(fields)
-      .order("created_at", { ascending: false }).limit(100);
-    void (async () => {
-      const first = await historyQuery(conversationColumns);
-      const categorized = first.error?.code === "42703" ? await historyQuery(categorizedColumns) : first;
-      const { data, error } = categorized.error?.code === "42703" ? await historyQuery(columns) : categorized;
-      if (cancelled) return;
-      if (error) setMessage(es ? "No se pudo cargar el historial." : "Could not load your history.");
-      else {
-        const items = (data as unknown as Session[]).map(expandListening);
+    if (!db || !owner || !["home","memory","assistant","live"].includes(view)) return;
+    let cancelled=false;
+    setCompare([]);
+    setHistoryState("loading");
+    void readHistoryPage(0).then(({items,more})=>{
+        if(cancelled || identity.current!==owner) return;
+        setHistoryState("ready");
         setHistory(items);
+        setMoreHistory(more);
         if (view === "live" && !draftId.current) setRecovery(local => {
           const same = local && items.find(item=>item.id===local.id);
           if (same && !same.notes?.explore?.listening?.pending) return null;
@@ -389,10 +411,9 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
             return {...local,revision:remote.revision};
           return remote;
         });
-      }
-    })();
+    }).catch(()=>{if(!cancelled) setHistoryState("error");});
     return () => { cancelled = true; };
-  }, [auth, view, es]);
+  }, [owner, view, refreshHistory]);
 
   useEffect(() => {
     if (!db || !auth || view !== "memory") return;
@@ -404,7 +425,10 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
         setSelected((selected) => selected?.id === id ? selected : data);
       }
     }).catch(() => {
-      if (current) setMessage(es ? "Esta sesión no está disponible." : "This session is unavailable.");
+      if (current && new URLSearchParams(location.search).get("session")===id) {
+        setSelected(null);
+        setMessage(es ? "Esta sesión no está disponible." : "This session is unavailable.");
+      }
     });
     return () => { current = false; };
   }, [auth, view, es]);
@@ -433,12 +457,12 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
   }, [status]);
 
   async function readSavedSession(id: string) {
-    if (!db) throw new Error("Database unavailable.");
-    const query = (fields: string) => db.from("puente_sessions").select(fields).eq("id", id).single();
+    if (!db || !owner || identity.current!==owner) throw new Error(t("Session unavailable.","Sesión no disponible."));
+    const query = (fields: string) => db.from("puente_sessions").select(fields).eq("owner_id",owner).eq("id", id).single();
     const first = await query(conversationColumns);
     const categorized = first.error?.code === "42703" ? await query(categorizedColumns) : first;
     const { data, error } = categorized.error?.code === "42703" ? await query(columns) : categorized;
-    if (error) throw error;
+    if (error || identity.current!==owner) throw Error(t("Session unavailable.","Sesión no disponible."));
     return expandListening(data as unknown as Session);
   }
 
@@ -588,6 +612,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
       if (error instanceof CommunicationError) {
         setMessage(error.status===429 ? t("Usage limit reached. Try again later.","Alcanzaste el límite de uso. Probá más tarde.")
           : error.status===413 ? t("This request exceeds the analysis limit.","La consulta supera el límite de análisis.")
+          : error.status===404 ? t("A source is unavailable. Check your selection.","Una fuente no está disponible. Revisá tu selección.")
           : error.status===409 ? t("Finish this session first.","Primero finalizá esta sesión.")
           : t("Could not process your request.","No se pudo procesar la solicitud."));
       } else if(error instanceof TypeError) setMessage(t("Check your connection.","Revisá tu conexión."));
@@ -604,6 +629,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
 
   async function summarize(session: Session) {
     const { notes } = await ai<{ notes: Notes }>("summarize", { id: session.id });
+    if(identity.current!==owner) return;
     setSelected((current) => current?.id === session.id ? { ...current, notes } : current);
     setHistory((items) => items.map((item) => item.id === session.id ? { ...item, notes } : item));
   }
@@ -702,7 +728,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
     const source = recorded.map((segment) => segment.source).join("\n");
     const translation = recorded.map((segment) => segment.translation).join("\n");
     const { error } = await persistMemory(db, { roomId, id, language: roomLanguage, source, translation, segments: recorded });
-    if (error) throw new Error(t("Could not save this conversation.", "No se pudo guardar esta conversación."));
+    if (error) throw new Error(t("Could not save the project. Check access and retry.", "No se pudo guardar el proyecto. Revisá el acceso y reintentá."));
     const session = await readSavedSession(id);
     showSavedSession(session);
     await perform(() => summarize(session));
@@ -926,11 +952,18 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
   function updateLanguage(next: Language) { setSessionLanguage(next); }
 
   function switchView(next: View) {
-    if (next === "connect" && view === "home") setConnectMode(null);
+    if (next === "connect" && (view === "home" || view==="memory" || view==="assistant")) setConnectMode(null);
     setMessage("");
     const current = new URL(location.href);
     current.pathname = viewPaths[next];
     if (next !== "memory") current.searchParams.delete("session");
+    if (next !== view) {
+      setCompare([]);
+      setScope("session");
+      setCitations([]);
+      setAnswer("");
+      setPartialAnswer(false);
+    }
     if (next !== "live") liveQuestionJob.current?.abort();
     if (next !== "connect" && next !== "settings") {
       current.searchParams.delete("connect");
@@ -961,6 +994,8 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
   }
 
   function openSession(item: Session, next: "memory" | "assistant" = "memory") {
+    setScope("session");
+    setCompare([]);
     setSelected(item);
     setEditingNotes(false);
     setQuestion("");
@@ -968,17 +1003,18 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
     setCitations([]);
     switchView(next);
     if (next === "memory") memoryAddress(item.id);
+    requestAnimationFrame(()=>panel.current?.querySelector<HTMLElement>(".memory-layout article")?.focus());
   }
 
   const outputWarning = outputIssue && <p role="status" className="notice">{describeVoiceError(outputIssue === true ? "voice_autoplay" : outputIssue, t)}</p>;
   const memoryView = view === "memory" || view === "assistant";
   const activeSection = navigation.find(([id]) => id === view)!;
   const displaySearch = search.trim().toLocaleLowerCase();
-  const visibleHistory = history.filter((item) =>
-    (category === "all" || (item.kind ?? "event") === category) &&
-    (!displaySearch || [item.notes?.title, item.notes?.summary, item.notes?.explore?.event.name, item.notes?.explore?.personal, item.source, item.translation].some(
-      (text) => text?.toLocaleLowerCase().includes(displaySearch),
-    )));
+  const visibleHistory=useMemo(()=>findMemories(history,category,search),[history,category,search]);
+  const latestMemory=historyState==="ready" && history.find(item=>!item.notes?.explore?.listening?.pending);
+  const historyStatus=!db || (!auth && guestStatus!=="loading") ? <small>{t("Sign in to load memories.","Iniciá sesión para ver tus recuerdos.")}</small> : historyState==="loading" ? <small role="status">{t("Loading memories…","Cargando recuerdos…")}</small>
+    : historyState==="error" ? <button onClick={()=>setRefreshHistory(n=>n+1)}>{t("Could not load memories. Retry","No se pudieron cargar los recuerdos. Reintentar")}</button> : null;
+  const pendingMemory=useMemo(()=>selected && cloudDraft(selected),[selected]);
 
   return (
     <>
@@ -1019,7 +1055,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
             </div>
             <form className="home-assistant" onSubmit={(event) => {
               event.preventDefault();
-              const session = history[0];
+              const session = latestMemory;
               if (!session || !homeQuestion.trim()) return;
               openSession(session, "assistant");
               setQuestion(homeQuestion.trim());
@@ -1027,17 +1063,17 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
               <Sparkles size={18} aria-hidden="true" />
               <label className="sr-only" htmlFor="home-question">{t("Question for your latest memory", "Pregunta sobre tu último recuerdo")}</label>
               <input id="home-question" value={homeQuestion} onChange={(event) => setHomeQuestion(event.target.value)} maxLength={1000}
-                placeholder={t("Ask about your latest memory", "Preguntá sobre tu último recuerdo")} disabled={!history.length} />
-              {history.length > 0 && <VoiceQuestion token={token} language={language} onText={setHomeQuestion} t={t} />}
-              {history.length > 0 ? <button disabled={!homeQuestion.trim()}>{t("Continue", "Continuar")}</button>
+                placeholder={t("Ask about your latest memory", "Preguntá sobre tu último recuerdo")} disabled={!latestMemory} />
+              {latestMemory && <VoiceQuestion token={token} language={language} onText={setHomeQuestion} t={t} />}
+              {latestMemory ? <button disabled={!homeQuestion.trim()}>{t("Continue", "Continuar")}</button>
                 : <button type="button" onClick={() => switchView("assistant")}>{t("Assistant", "Asistente")}</button>}
             </form>
             <section className="surface stack">
               <div className="section-title"><h2>{t("Recent memories", "Recuerdos recientes")}</h2><button className="quiet" onClick={() => switchView("memory")}>{t("View all", "Ver todo")}</button></div>
               {auth?.user.is_anonymous && <p className="muted">{t("Clearing browser data can remove access to your guest history.", "Si borrás los datos del navegador, podés perder el acceso a tu historial de invitado.")}</p>}
-              {history.length ? history.slice(0, 4).map((item) => <button className="history-row" key={item.id} onClick={() => openSession(item)}>
-                <span>{item.notes?.title || t("Untitled session", "Sesión sin título")}</span><ArrowRight size={16} />
-              </button>) : <p className="muted">{t("Your saved sessions will appear here.", "Tus sesiones guardadas van a aparecer acá.")}</p>}
+              {historyStatus ?? (history.length ? history.slice(0, 4).map((item) => <button className="history-row" key={item.id} onClick={() => openSession(item)}>
+                <span>{memoryTitle(item,t)}<small className="memory-origin">{memoryLabel(item,t)}</small></span><ArrowRight size={16} />
+              </button>) : <p className="muted">{t("Your saved sessions will appear here.", "Tus sesiones guardadas van a aparecer acá.")}</p>)}
             </section>
           </div> : view === "settings" ? <SettingsExperience
             value={preferences} change={changePreferences} t={t} section={settingsSection} select={setSettingsSection} token={token}
@@ -1076,6 +1112,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
               const { error } = await db.from("puente_sessions").delete().eq("owner_id", auth.user.id);
               if (error) throw error;
               setHistory([]);
+              setMoreHistory(false);
               setSelected(null);
             } : undefined}
           /> :
@@ -1316,21 +1353,34 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
               </div>
               <div className="surface stack history">
                 <label>{t("Search sessions", "Buscar sesiones")}<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
-                {history.length === 0 && <p className="muted">{t("Your saved sessions will appear here.", "Tus sesiones guardadas van a aparecer acá.")}</p>}
-                {history.some((item) => item.kind && item.kind !== "event") && <label>{t("Collection", "Colección")}<select value={category} onChange={(event) => setCategory(event.target.value as SessionKind | "all")}>
+                {historyStatus}
+                {historyState==="ready" && history.length === 0 && <p className="muted">{t("Your saved sessions will appear here.", "Tus sesiones guardadas van a aparecer acá.")}</p>}
+                {history.length>0 && <label>{t("Collection", "Colección")}<select value={category} onChange={(event) => setCategory(event.target.value as SessionKind | "all")}>
                   <option value="all">{t("All", "Todo")}</option>
-                  <option value="event">{t("Events", "Eventos")}</option>
-                  <option value="conversation">{t("Conversations", "Conversaciones")}</option>
-                  <option value="team">{t("Teams", "Equipos")}</option>
+                  <option value="event">{t("Explore", "Explorar")}</option>
+                  <option value="conversation">{t("Connect", "Conectar")}</option>
+                  <option value="team">{t("Build", "Construir")}</option>
                 </select></label>}
-                {(displaySearch || category !== "all") && visibleHistory.length === 0 && history.length > 0 && <p className="muted">{t("No matching sessions.", "No hay sesiones que coincidan.")}</p>}
+                {(displaySearch || category !== "all") && visibleHistory.length === 0 && history.length > 0 && <p className="muted">{t("No matches in loaded memories.", "Sin coincidencias en los recuerdos cargados.")}</p>}
                 {visibleHistory.map((item) => <button key={item.id} aria-pressed={selected?.id === item.id} disabled={busy} onClick={() => {
                   openSession(item, view === "assistant" ? "assistant" : "memory");
-                }}><strong>{item.notes?.title || t("Untitled session", "Sesión sin título")}</strong><small>{new Date(item.created_at).toLocaleString(es ? "es" : "en")}</small></button>)}
+                }}><strong>{memoryTitle(item,t)}</strong><small>{memoryLabel(item,t)} · {new Date(item.created_at).toLocaleString(es ? "es" : "en")}</small></button>)}
+                {moreHistory&&historyState==="ready"&&<button disabled={busy} onClick={()=>void perform(async()=>{
+                  const page=await readHistoryPage(history.length);
+                  if(identity.current!==owner) return;
+                  setHistory(current=>[...new Map([...current,...page.items].map(row=>[row.id,row])).values()]);
+                  setMoreHistory(page.more);
+                })}>{t("Load older memories","Cargar recuerdos anteriores")}</button>}
               </div>
-              {selected && <article className="surface stack">
-                <div><h3>{selected.notes?.title || t("Untitled session", "Sesión sin título")}</h3>
+              {selected && <article tabIndex={-1} className="surface stack">
+                <div><button disabled={busy} className="quiet" onClick={()=>switchView(selected.kind==="team"?"build":selected.kind==="conversation"?"connect":"live")}>
+                  {memoryLabel(selected,t)} <ArrowRight size={15}/></button><h3>{memoryTitle(selected,t)}</h3>
                   <time className="muted" dateTime={selected.created_at}>{new Date(selected.created_at).toLocaleString(es ? "es" : "en")}</time>
+                  {selected.kind==="team"&&Array.isArray(selected.room_context)&&selected.room_context.length>0&&
+                    <details><summary>{t("Project at the time of saving","Proyecto al momento de guardar")}</summary>
+                      <ul>{selected.room_context.map((item,index)=>item&&typeof item.body==="string"?
+                        <li key={index}><strong>{item.kind==="decision"?t("Decision","Decisión"):item.kind==="idea"?t("Idea","Idea"):item.done?t("Completed","Completada"):t("Task","Tarea")}</strong> · {item.body}</li>:null)}</ul>
+                    </details>}
                   {selected.conversation_meta && <div className="muted">
                     {typeof selected.conversation_meta.durationMs === "number" && <small>{t("Duration", "Duración")} · {Math.floor(selected.conversation_meta.durationMs / 60000)}:{String(Math.floor(selected.conversation_meta.durationMs / 1000) % 60).padStart(2, "0")}</small>}
                     {!!selected.conversation_meta.participants?.length && <div><small>{t("Participants", "Participantes")} · {selected.conversation_meta.participants.map((side) => side === 0 ? t("You", "Vos") : t("Other person", "Otra persona")).join(", ")}</small></div>}
@@ -1361,7 +1411,8 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
                   const notes = { ...selected.notes!, title: editTitle.trim(), summary: editSummary.trim() };
                   if (!notes.title || !notes.summary) return;
                   void perform(async () => {
-                    const { error } = await db.from("puente_sessions").update({ notes }).eq("id", selected.id).eq("owner_id", auth.user.id);
+                    const { error } = await db.from("puente_sessions").update({ notes }).eq("id", selected.id).eq("owner_id", auth.user.id).select("id").single();
+                    if(identity.current!==owner) return;
                     if (error) throw error;
                     setSelected({ ...selected, notes });
                     setHistory((current) => current.map((item) => item.id === selected.id ? { ...item, notes } : item));
@@ -1387,36 +1438,63 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
                   <div><h4>{t("Translation", "Traducción")}</h4><p lang={selected.language}>{selected.translation || "…"}</p></div>
                   <div><h4>{t("Original", "Original")}</h4><p>{selected.source || "…"}</p></div>
                 </div></details>
+                {pendingMemory ? <button disabled={busy} onClick={()=>{
+                  switchView("live");
+                  if(!exploreOpen){
+                    const local=recovery?.id===pendingMemory.id ? recovery : null;
+                    if(local && local.source.startsWith(pendingMemory.source) && local.translation.startsWith(pendingMemory.translation))
+                      reviewDraft({...local,revision:pendingMemory.revision});
+                    else if(recovery && !recovery.revision && !local)
+                      setMessage(t("Review the local draft before opening another.","Revisá el borrador local antes de abrir otro."));
+                    else reviewDraft(pendingMemory);
+                  }
+                }}>{exploreOpen?t("Return to Explore","Volver a Explorar"):t("Review in Explore","Revisar en Explorar")}</button> :
                 <form className="stack" onSubmit={(event) => {
                   event.preventDefault();
                   setAnswer("");
                   setCitations([]);
                   void perform(async () => {
-                    const result = await ai<{answer:string;citations?:Citation[];partial?:boolean}>("ask", {id:selected.id,question,scope});
+                    const result = await ai<{answer:string;citations?:Citation[];partial?:boolean}>("ask", {id:selected.id,question,scope,...(scope==="selection"&&{ids:[selected.id,...compare]})});
                     if(identity.current!==owner) return;
                     setPartialAnswer(!!result.partial);
                     setAnswer(result.answer || t("Not enough evidence.","No hay evidencia suficiente."));
                     setCitations(result.citations ?? []);
                   });
                 }}>
-                  {selected.kind==="event" && <label>{t("Sources","Fuentes")}
+                  <label>{t("Sources","Fuentes")}
                     <select value={scope} disabled={busy} onChange={e=>{
-                      setScope(e.target.value as typeof scope);setAnswer("");setCitations([]);setPartialAnswer(false);
+                      setCompare([]);setScope(e.target.value as typeof scope);setAnswer("");setCitations([]);setPartialAnswer(false);
                     }}>
                       <option value="session">{t("This session","Esta sesión")}</option>
                       {selected.notes?.explore?.event.name && <option value="event">{t("This event","Este evento")}</option>}
-                      <option value="library">{t("My saved Explore sessions","Mis sesiones guardadas de Explorar")}</option>
+                      {selected.kind==="event"&&<option value="library">{t("My saved Explore sessions","Mis sesiones guardadas de Explorar")}</option>}
+                      <option value="selection">{t("Compare selected memories","Comparar recuerdos elegidos")}</option>
                     </select>
                     {scope!=="session" && <small>{t("Relevant excerpts from saved sessions are sent to OpenAI.","Se envían a OpenAI fragmentos de las sesiones guardadas.")}</small>}
-                  </label>}
+                  </label>
+                  {scope==="selection"&&<fieldset className="memory-sources stack" disabled={busy || historyState!=="ready"}>
+                    <legend>{t("Current session + up to five others","Sesión actual y hasta cinco más")} · {compare.length+1}/6</legend>
+                    <small>{t("Only excerpts of your saved transcripts are sent. Personal notes and live spaces are excluded.","Solo se envían fragmentos de tus transcripciones guardadas. Se excluyen las notas personales y los espacios en vivo.")}</small>
+                    {history.filter(row=>row.id!==selected.id&&!row.notes?.explore?.listening?.pending).map(row=>
+                      <label className="check" key={row.id}><input type="checkbox" checked={compare.includes(row.id)}
+                        disabled={compare.length>=5&&!compare.includes(row.id)} onChange={e=>{
+                          setCompare(e.target.checked?[...compare,row.id]:compare.filter(id=>id!==row.id));
+                          setAnswer("");setCitations([]);setPartialAnswer(false);
+                        }}/>{memoryLabel(row,t)} · {memoryTitle(row,t)} · {new Date(row.created_at).toLocaleString(preferences.locale)}</label>)}
+                    {history.every(row=>row.id===selected.id||row.notes?.explore?.listening?.pending)&&<small>{t("Load or save another memory to compare.","Cargá o guardá otro recuerdo para comparar.")}</small>}
+                  </fieldset>}
                   <label>{t("Question", "Pregunta")}<input required maxLength={1000} value={question} onChange={(e) => setQuestion(e.target.value)} /></label>
                   <div className="actions"><VoiceQuestion token={token} language={selected.language} onText={setQuestion} t={t} />
-                    <button className="primary" disabled={busy || !question.trim()}>{t("Ask", "Preguntar")}</button></div>
-                </form>
+                    <button className="primary" disabled={busy || !question.trim() || (scope==="selection"&&(!compare.length || historyState!=="ready"))}>{t("Ask", "Preguntar")}</button></div>
+                </form>}
                 {partialAnswer && answer && <small>{t("Based on selected excerpts.","Respuesta basada en una selección de fragmentos.")}</small>}
                 {citations.length>0 && <details className="evidence-list"><summary>{t("Sources","Fuentes")} · {citations.length}</summary>
                   {citations.map(entry=><div key={entry.sessionId+":"+entry.position}>
-                    <strong>{entry.title || selected.notes?.title || t("Session","Sesión")} · {clockLabel(entry.startMs/1000)}</strong>
+                    <strong>{entry.title || memoryTitle(selected,t)}{entry.startMs>0&&" · "+clockLabel(entry.startMs/1000)}</strong>
+                    {entry.sessionId!==selected.id&&<button disabled={busy} onClick={()=>void perform(async()=>{
+                      const source=await readSavedSession(entry.sessionId);
+                      if(identity.current===owner) openSession(source);
+                    })}>{t("Open source","Abrir fuente")}</button>}
                     <p>{entry.excerpt || selected.notes?.explore?.listening?.segments[entry.position]?.source || t("Segment","Fragmento")+" "+(entry.position+1)}</p>
                   </div>)}
                 </details>}
@@ -1424,7 +1502,8 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
                 <div><button className="danger" disabled={busy} onClick={() => {
                   if (!window.confirm(t("Delete this session permanently?", "¿Eliminar esta sesión de forma permanente?"))) return;
                   void perform(async () => {
-                    const { error } = await db.from("puente_sessions").delete().eq("id", selected.id);
+                    const { error } = await db.from("puente_sessions").delete().eq("id", selected.id).eq("owner_id",auth.user.id).select("id").single();
+                    if(identity.current!==owner) return;
                     if (error) throw error;
                     setHistory((items) => items.filter((item) => item.id !== selected.id));
                     setSelected(null);

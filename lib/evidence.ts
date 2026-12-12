@@ -11,7 +11,11 @@ export function sessionEvidence(session:Session):Fragment[] {
   if(track?.length) return track.map((s,position)=>({
     sessionId:session.id,position,startMs:s.start_ms,text:s.source.trim() ? s.source : s.translation,title,
   }));
-  return [{sessionId:session.id,position:0,startMs:0,text:session.source || session.translation,title}];
+  // Untimed transcripts can exceed a whole retrieval budget. Keep the tail searchable.
+  const text=session.source.trim() || session.translation;
+  return (text.match(/[\s\S]{1,3000}/gu)??[]).map((part,position)=>({
+    sessionId:session.id,position,startMs:0,text:part,title,
+  }));
 }
 
 // Prioritize question terms, then sample across time rather than cutting off the end.

@@ -28,3 +28,9 @@
 - Paginación independiente de canales, ideas y tareas. Reenvío idempotente ante confirmación perdida y resolución de ediciones concurrentes.
 - Citas comprobadas automáticamente, documentos compartidos con autorización específica y búsqueda en decisiones antiguas.
 - Interpretación simultánea, audio original con consentimiento, medición de latencia real y estabilidad prolongada. Ajustar animaciones y consumo después de probar en dispositivos.
+
+## Memoria · Refinamiento integral
+
+- Validar con dos identidades, segundo navegador, más de 100 sesiones y pérdida de acceso a una fuente durante la consulta.
+- Búsqueda paginada en servidor, navegación a la intervención exacta y detección de conflictos entre pestañas. Mantener las notas personales fuera de la comparación.
+- Evaluar fidelidad de las respuestas multilingües contra las citas y medir tiempos y consumo con fuentes extensas.

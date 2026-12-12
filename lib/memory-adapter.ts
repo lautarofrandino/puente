@@ -12,6 +12,6 @@ export async function persistMemory(client: SupabaseClient, options: {
     return client.rpc("connection_save_event", { ...payload, p_moments: options.moments });
   }
   if (!options.roomId) return client.rpc("puente_save_session", payload);
-  const result = await client.rpc("puente_save_room_memory", { ...payload, p_room: options.roomId });
-  return result.error?.code === "PGRST202" ? client.rpc("puente_save_session", payload) : result;
+  // A team copy must pass the membership check and preserve its project context.
+  return client.rpc("puente_save_room_memory", { ...payload, p_room: options.roomId });
 }

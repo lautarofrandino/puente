@@ -28,6 +28,7 @@ export type SessionKind = "event" | "conversation" | "team";
 
 export type Session = {
   kind?: SessionKind;
+  room_context?: {kind:"idea"|"decision"|"task";body:string;done:boolean}[] | null;
   moments?: number[];
   conversation_meta?: { durationMs?: number; participants?: number[]; sourceLanguages?: Language[]; targetLanguages?: Language[] } | null;
   id: string;
