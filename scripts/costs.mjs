@@ -1,17 +1,6 @@
-import { readFileSync } from "node:fs";
+import {models,prices} from "../lib/ai-models.ts";
 import { pathToFileURL } from "node:url";
 
-// USD per minute or million tokens. Sources and exclusions in docs/RELEASE.md.
-const prices = {
-  liveMinutes: 0.034,
-  transcribeMinutes: 0.0045,
-  textInput: 0.4 / 1e6,
-  cachedInput: 0.1 / 1e6,
-  textOutput: 1.6 / 1e6,
-  voiceInput: 0.6 / 1e6,
-  voiceOutput: 12 / 1e6,
-};
-const shutdown = { "gpt-4o-mini-tts": "2027-01-06", "gpt-4.1-mini": "2027-01-14" };
 export function estimate(usage) {
   let total = 0;
   for (const [unit, count] of Object.entries(usage)) {
@@ -22,9 +11,8 @@ export function estimate(usage) {
   return total;
 }
 export function checkModels(today = new Date().toISOString().slice(0, 10)) {
-  const provider = readFileSync(new URL("../lib/communication-provider.ts", import.meta.url), "utf8");
-  for (const [model, date] of Object.entries(shutdown)) {
-    if (!provider.includes('"' + model + '"')) continue;
+  for (const {model,shutdown:date} of new Set(Object.values(models))) {
+    if (!date) continue;
     if (today >= date)
       throw Error(model + " reached announced shutdown " + date + ". Review provider before release.");
     console.warn("Review before " + date + ": " + model);

@@ -13,7 +13,7 @@ test("duration and token estimates are additive without rounding per call", () =
       voiceInput: 1000000,
       voiceOutput: 1000000,
     }).toFixed(2),
-    "14.70",
+    "13.21",
   );
 });
 test("unrecognized and negative usage cannot produce a misleading estimate", () => {
@@ -24,6 +24,18 @@ test("the announced shutdown of a configured model prevents a green release chec
   const warnings = [];
   t.mock.method(console, "warn", (message) => warnings.push(message));
   checkModels("2026-12-12");
-  assert.equal(warnings.length, 2);
-  assert.throws(() => checkModels("2027-01-06"), /gpt-4o-mini-tts/);
+  assert.equal(warnings.length, 1);
+  assert.throws(() => checkModels("2027-01-06"), /announced shutdown/);
+});
+
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+test("operational model identifiers belong to the catalog", () => {
+  for (const root of ["lib", "app", "scripts"]) {
+    for (const file of readdirSync(root, { recursive: true })) {
+      const path = join(root, file);
+      if (path !== "lib/ai-models.ts" && /\.[mc]?[jt]sx?$/.test(path))
+        assert.doesNotMatch(readFileSync(path, "utf8"), /\b(?:gpt-|whisper-1|tts-1)/i, path);
+    }
+  }
 });

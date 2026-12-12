@@ -1,5 +1,12 @@
 # Delivery backlog
 
+## Después del lanzamiento
+
+- Refinar animaciones, espaciado y transiciones de carga a partir de la revisión en móvil y escritorio.
+- Evaluar comunicación simultánea, idempotencia de reenvíos manuales, historial extenso del tablero y enlaces precisos a salas históricas.
+- Conciliar mediciones con facturación de WebRTC y síntesis, revisar retención de métricas y ampliar pruebas prolongadas por dispositivo.
+- Evaluar reutilización independiente de motores según [fase 8](FASE_8.md). Los bloqueos de seguridad, síntesis y aceptación siguen siendo previos al lanzamiento.
+
 | Phase | Scope | Exit criteria |
 | --- | --- | --- |
 | 0 · Confirm baseline | Verify guest Auth, Realtime credential issue, fallback captions and audible output, room SQL, presence and memory on staging. Collect browser and upstream request diagnostics. | Desktop and mobile tests pass. Two guests exchange translated text and voice turns. Cross-account access is denied. |

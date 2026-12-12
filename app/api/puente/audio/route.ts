@@ -63,12 +63,12 @@ export async function POST(request: Request) {
     if (error || typeof allowed!=="boolean") return json({error:"Usage check unavailable."},{status:503});
     if (!allowed) return json({ error: "Audio translation rate limit reached." }, { status: 429 });
 
-    const provider = new CommunicationProvider(key, user.id);
+    const provider = new CommunicationProvider(key, user.id, pair ? "conversation_audio" : purpose === "transcribe" ? "transcribe" : "audio");
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(48_000)]);
     const started = performance.now();
     const context = form?.get("context");
     const sourceOverride = form?.get("sourceLanguage");
-    const source = await provider.transcribe(audio, signal, isLanguage(sourceOverride) ? sourceOverride : undefined);
+    const source = await provider.transcribe(audio, signal, isLanguage(sourceOverride) ? sourceOverride : undefined, bytes / (rate * 2));
     const transcribedMs = Math.round(performance.now() - started);
     const translated = source && purpose !== "transcribe"
       ? pair && targets ? await provider.routeBilingual(source, pair, targets, signal, speaker) : await provider.detectAndTranslate(source, language, signal, typeof context==="string" ? context.slice(-400) : undefined)

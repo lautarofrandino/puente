@@ -91,8 +91,10 @@ function setup(t, { quota = true, invalid = false, missing = false, fail = false
         return Response.json({ value: "ephemeral-fixture" });
       if (path === "/v1/responses") {
         assert.equal(JSON.parse(options.body).store, false);
+        assert.deepEqual(JSON.parse(options.body).reasoning, { effort: "none" });
         return Response.json({
           status: "completed",
+          usage: { input_tokens: 100, input_tokens_details: { cached_tokens: 20 }, output_tokens: 10 },
           output: [{ content: [{ type: "output_text", text: "Hola" }] }],
         });
       }
@@ -207,12 +209,41 @@ test("response policies apply to every app path and retain same-origin microphon
   assert.match(headers.get("Content-Security-Policy"), /frame-ancestors 'self'/);
 });
 
-test("transcription cannot be charged as a bilingual conversation",async t=>{
-  const log=setup(t);
-  const form=audio();
-  form.set("firstLanguage","en");
-  form.set("secondLanguage","es");
-  status(await call("/audio",form),400);
-  assert.deepEqual(log.quota,[]);
-  assert.deepEqual(log.provider,[]);
+test("transcription cannot be charged as a bilingual conversation", async (t) => {
+  const log = setup(t);
+  const form = audio();
+  form.set("firstLanguage", "en");
+  form.set("secondLanguage", "es");
+  status(await call("/audio", form), 400);
+  assert.deepEqual(log.quota, []);
+  assert.deepEqual(log.provider, []);
+});
+
+import { aggregate } from "../scripts/usage.mjs";
+test("opt-in usage separates capabilities and actors without prompts or credentials", async (t) => {
+  setup(t);
+  const lines = [];
+  t.mock.method(console, "info", (line) => lines.push(line));
+  env.PUENTE_USAGE_METRICS = "1";
+  t.after(() => delete env.PUENTE_USAGE_METRICS);
+  await call("", text);
+  await call("/audio", audio());
+  await call("/voice", voice);
+  await call("", { operation: "live", language: "es" });
+  assert.equal(lines.length, 4);
+  assert.doesNotMatch(lines.join(" "), /Hola|Hello|fixture|Bearer/);
+  const other = { ...JSON.parse(lines[0]), actor: "a".repeat(64), ok: false };
+  const rows = await aggregate([
+    ...lines,
+    JSON.stringify({ message: lines[0] }),
+    JSON.stringify(other),
+    "junk",
+  ]);
+  assert.equal(rows.length, 5);
+  assert.equal(rows[0].calls, 2);
+  assert.equal(rows[0].partialUSD.toFixed(7), "0.0000264");
+  assert.equal(rows[1].seconds, 0.1);
+  assert.equal(rows[2].partialUSD, null);
+  assert.equal(rows[3].unpriced, 1);
+  assert.equal(rows[4].failed, 1);
 });

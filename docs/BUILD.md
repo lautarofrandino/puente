@@ -1,5 +1,7 @@
 # Construir · Fase 4
 
+> Para aceptación usar solo [fase 8](FASE_8.md). Los comandos históricos de reconstrucción y migración no corresponden a esta validación. El tablero se pausa mientras se verifica el acceso.
+
 ## Qué había y qué cambió
 
 La ruta /build ya utilizaba BuildRoom, las sesiones permanentes, los enlaces de 24 horas, las suscripciones a mensajes y tareas, la transcripción, la traducción por receptor, la síntesis, los resúmenes y TeamMemory. El tablero permitía texto, ideas, decisiones y una casilla de finalización. La lista carecía de actividad y el campo de invitación solo admitía códigos. La presencia del equipo solo anunciaba conexión.

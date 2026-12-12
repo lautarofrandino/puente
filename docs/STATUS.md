@@ -1,5 +1,9 @@
 # PUENTE — 12 de diciembre de 2026
 
+## Fase 8 · Candidata local, publicación bloqueada
+
+[Informe y protocolo único](FASE_8.md). Pasaron 116 pruebas, TypeScript, build, 21 solicitudes en proceso y escaneo de secretos. Texto migrado localmente a Luna. Medición opcional y pausa del tablero al perder acceso. Sin SQL, despliegues, cambios de credenciales ni integración externa. Siguen pendientes el relevo de Speech antes del 06/01/2027, la verificación del esquema incremental, la auditoría npm en línea, GitHub, Vercel y las pruebas HTTPS de aislamiento y audio con dispositivos.
+
 ## Fase 7 · Verificación local aprobada, lanzamiento pendiente
 
 Se reforzaron los límites de solicitudes, la separación de cuotas, la privacidad de respuestas y registros y la limpieza de copias de recuperación al borrar Memoria. [Informe, presupuesto y controles pendientes](RELEASE.md). Sin migración nueva ni cambio de modelo. Preparar el reemplazo de síntesis y texto antes de los retiros del 6 y 14 de enero de 2027.

@@ -47,7 +47,8 @@ export async function POST(request: Request) {
       return data === true;
     };
     const limited = () => json({ error: "Usage limit reached. Try again later." }, { status: 429 });
-    const provider = new CommunicationProvider(aiKey, user.id);
+    const provider = new CommunicationProvider(aiKey, user.id,
+      operation === "room_translate" && body.board === true ? "board_translate" : operation);
     const respond = (instructions: string, input: object, format?: object) => provider.text(instructions, input, {
       // Shared room translations continue even when the initiating client disconnects.
       signal: operation === "room_translate" ? AbortSignal.timeout(45_000)

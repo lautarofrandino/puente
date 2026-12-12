@@ -1320,13 +1320,13 @@ export function BuildRoom({ onLock, db, userId, ai, t, defaultLanguage, preferen
           </details>}
         </section>}
         {!privateRoom&&(panel==="idea"||panel==="task")&&(boardReady?
-          <ProjectBoard key={room.id+panel+language} {...{db,ai,t,language,tasks,busy,run,source}}
+          <ProjectBoard paused={offline || accessUncertain} key={room.id+panel+language} {...{db,ai,t,language,tasks,busy,run,source}}
             members={members.map(member=>({...member,display_name:member.display_name||livePeers[member.user_id]?.name||null}))} user={userId} room={room.id}
             ideas={panel==="idea"} clear={()=>setSource(undefined)} refresh={()=>refreshRoom.current()}/>:
           <button onClick={()=>void refreshRoom.current()}>{t("Reload board","Recargar tablero")}</button>)}
         {!privateRoom&&<details className="surface stack"><summary>{t("Team assistant · AI","Asistente del equipo · IA")}</summary>
           <p>{t("Recent messages, ideas, tasks and published summaries. AI proposals need confirmation.","Mensajes recientes, ideas, tareas y resúmenes publicados. Las propuestas de IA requieren confirmación.")}</p>
-          <button disabled={busy || !messages.length} onClick={() => void run(async () => {
+          <button disabled={offline || accessUncertain || busy || !messages.length} onClick={() => void run(async () => {
             const result = await ai<{ summary: string; suggestions?: string[] }>("room_summary", { room: room.id, language });
             setSummary(result.summary);
             setSuggestions(result.suggestions ?? []);
@@ -1336,7 +1336,7 @@ export function BuildRoom({ onLock, db, userId, ai, t, defaultLanguage, preferen
             <h4>{t("AI task proposals", "Tareas propuestas por IA")}</h4>
             {suggestions.map((suggestion, index) => <div key={index} className="stack">
               <p>{suggestion}</p>
-              <div><button disabled={busy} onClick={() => void run(async () => {
+              <div><button disabled={offline || accessUncertain || busy} onClick={() => void run(async () => {
                 const { error } = await db.from("puente_room_tasks").insert({ room_id: room.id, body: suggestion });
                 if (error) throw new Error(t("Could not add task.","No se pudo agregar la tarea."));
                 setSuggestions((current) => current.filter((item) => item !== suggestion));
@@ -1346,7 +1346,7 @@ export function BuildRoom({ onLock, db, userId, ai, t, defaultLanguage, preferen
           </div>}
         <form className="surface stack" onSubmit={(event) => {
           event.preventDefault();
-          if (!question.trim()) return;
+          if (offline || accessUncertain || busy || !question.trim()) return;
           setAnswer("");
           void run(async () => {
             const result = await ai<{ answer: string }>("room_ask", { room: room.id, language, question });
@@ -1355,11 +1355,11 @@ export function BuildRoom({ onLock, db, userId, ai, t, defaultLanguage, preferen
         }}>
           <h3>{t("Space assistant", "Asistente del espacio")}</h3>
           <label>{t("Question about this space", "Pregunta sobre este espacio")}<input required maxLength={1000} value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
-          <div><button disabled={busy || !question.trim()}>{t("Ask", "Preguntar")}</button></div>
+          <div><button disabled={offline || accessUncertain || busy || !question.trim()}>{t("Ask", "Preguntar")}</button></div>
           {answer && <p role="status" className="whitespace-pre-wrap">{answer}</p>}
         </form>
         </details>}
-        {!privateRoom&&<TeamMemory key={room.id} db={db} room={room} userId={userId} recap={summary} t={t} />}
+        {!privateRoom&&!offline&&!accessUncertain&&<TeamMemory key={room.id} db={db} room={room} userId={userId} recap={summary} t={t} />}
       </div>
 
     </div>

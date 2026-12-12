@@ -33,13 +33,14 @@ test("team link and code cannot accidentally open a private link", () => {
   assert.equal(invitationCode("https://example.invalid/connect?connect=" + room, "room"), null);
 });
 const Board = loadModule("../app/project-board.tsx", {}).default;
-function board(ideas, user) {
+function board(ideas, user, paused = false) {
   return renderToStaticMarkup(
     createElement(Board, {
       room,
       user,
       language: "es",
       ideas,
+      paused,
       members: [{ user_id: "a", display_name: "Ana" }],
       t: (_, es) => es,
       tasks: [
@@ -221,4 +222,14 @@ test("ambiguous membership never returns cached translations or room data",async
   const {request,reads}=api("unknown");
   assert.equal((await request("room_translate")).status,404);
   assert.deepEqual(reads,[]);
+});
+
+test("an offline or unverified board preserves rows without claiming to translate", () => {
+  for (const ideas of [true, false]) {
+    const html = board(ideas, "a", true);
+    assert.match(html, /Tablero en pausa/);
+    assert.match(html, ideas ? /Idea A/ : /Entrega/);
+    assert.match(html, /class="primary" disabled/);
+    assert.doesNotMatch(html, /Traduciendo/);
+  }
 });

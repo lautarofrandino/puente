@@ -25,6 +25,7 @@ type Props = {
   ideas: boolean;
   source?: Source;
   busy: boolean;
+  paused: boolean;
   clear: () => void;
   refresh: () => Promise<void>;
   run: (work: () => Promise<void>) => Promise<void>;
@@ -41,13 +42,15 @@ export default function ProjectBoard({
   tasks,
   ideas,
   source,
-  busy,
+  busy: saving,
+  paused,
   clear,
   refresh,
   run,
   t,
   ai,
 }: Props) {
+  const busy = saving || paused;
   const [draft, setDraft] = useState("");
   const [decision, setDecision] = useState(false);
   const [editing, setEditing] = useState("");
@@ -65,7 +68,7 @@ export default function ProjectBoard({
       .map(({ id, body }) => ({ id, body })),
   );
   useEffect(() => {
-    if (failed || batch === "[]") return;
+    if (paused || failed || batch === "[]") return;
     const controller = new AbortController();
     const items: Source[] = JSON.parse(batch);
     void translate
@@ -88,7 +91,7 @@ export default function ProjectBoard({
         if (!controller.signal.aborted) setFailed(true);
       });
     return () => controller.abort();
-  }, [batch, failed, room, language]);
+  }, [batch, failed, room, language, paused]);
   const label = (id: string | null) =>
     id === user
       ? t("You", "Vos")
@@ -112,6 +115,7 @@ export default function ProjectBoard({
     await refresh();
   }
   function update(row: Task, patch: Partial<Task>) {
+    if (busy) return;
     void run(async () => {
       const result = await db
         .from("puente_room_tasks")
@@ -131,6 +135,7 @@ export default function ProjectBoard({
         className="stack"
         onSubmit={(e) => {
           e.preventDefault();
+          if (busy || !draft.trim()) return;
           void run(async () => {
             await add(draft.trim(), ideas, source?.id ?? null);
             setDraft("");
@@ -160,7 +165,7 @@ export default function ProjectBoard({
         <div className="actions">
           {ideas && (
             <label className="check">
-              <input type="checkbox" checked={decision} onChange={(e) => setDecision(e.target.checked)} />
+              <input type="checkbox" disabled={busy} checked={decision} onChange={(e) => setDecision(e.target.checked)} />
               {t("Record a decision", "Registrar una decisión")}
             </label>
           )}
@@ -169,7 +174,9 @@ export default function ProjectBoard({
           </button>
         </div>
       </form>
-      {failed ? (
+      {paused ? (
+        <small role="status">{t("Board paused until access is verified.", "Tablero en pausa hasta verificar el acceso.")}</small>
+      ) : failed ? (
         <button onClick={() => setFailed(false)}>{t("Retry translation", "Reintentar traducción")}</button>
       ) : (
         batch !== "[]" && <small role="status">{t("Translating…", "Traduciendo…")}</small>
@@ -219,6 +226,7 @@ export default function ProjectBoard({
             >
               <input
                 aria-label="Original"
+                disabled={busy}
                 maxLength={240}
                 value={body}
                 onChange={(e) => setBody(e.target.value)}

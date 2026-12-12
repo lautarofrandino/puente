@@ -54,7 +54,7 @@ export async function POST(request: Request) {
     if (!quota.data) return fail("voice_quota_exhausted", 429);
 
     stage = "provider";
-    const provider = new CommunicationProvider(key, user.id);
+    const provider = new CommunicationProvider(key, user.id, "speech");
     const started = performance.now();
     const result = await provider.speech(text.trim(), language,
       AbortSignal.any([request.signal, AbortSignal.timeout(18_000)]), voice);
