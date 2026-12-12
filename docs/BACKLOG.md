@@ -39,3 +39,9 @@
 
 - Ejecutar [aceptación en desarrollo](INTEGRATION.md) y adjuntar resultados de navegador, aislamiento, red, audio y costos.
 - Revisar salida con texto pendiente, conflictos entre pestañas, reenvío manual tras confirmación perdida y continuidad de invitaciones tras autenticación en otro dispositivo.
+
+## Fase 7 · Antes del lanzamiento
+
+- Validar reemplazos de voz y texto antes del 6 y 14 de enero de 2027 según [RELEASE.md](RELEASE.md). Recalibrar costos y pruebas con los modelos elegidos.
+- Confirmar avisos de dependencias con red, límites efectivos y gastos por proyecto. Probar eliminación con copias pendientes en varios dispositivos.
+- Ejecutar aceptación real en Preview aislado, incluida la ampliación SQL de Construir y RLS con tres identidades.

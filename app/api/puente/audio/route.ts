@@ -1,8 +1,8 @@
+import { boundedBody, privateJson as json } from "../../../../lib/private-api";
 import { createClient } from "@supabase/supabase-js";
 import { isLanguage } from "../../../../lib/languages";
 import { CommunicationProvider, ProviderError } from "../../../../lib/communication-provider";
 
-const json = Response.json;
 const maxBytes = 2_600_000;
 export const maxDuration = 60;
 
@@ -24,7 +24,9 @@ export async function POST(request: Request) {
     });
     const { data: { user } } = await db.auth.getUser(token);
     if (!user) return json({ error: "Your session expired." }, { status: 401 });
-    const form = await request.formData().catch(() => null);
+    const input=await boundedBody(request,maxBytes+4096);
+    if(!input) return json({error:"Audio segment is too large."},{status:413});
+    const form = await input.formData().catch(() => null);
     const language = form?.get("language");
     const audio = form?.get("audio");
     if (!isLanguage(language) || !(audio instanceof File) || audio.type !== "audio/wav" ||
@@ -39,6 +41,8 @@ export async function POST(request: Request) {
         header.getUint32(12) !== 0x666d7420 || header.getUint32(16, true) !== 16 ||
         header.getUint16(20, true) !== 1 || header.getUint16(22, true) !== 1 ||
         header.getUint16(34, true) !== 16 || header.getUint32(36) !== 0x64617461 ||
+        header.getUint32(4,true)!==audio.size-8 || header.getUint32(28,true)!==rate*2 ||
+        header.getUint16(32,true)!==2 || bytes%2!==0 ||
         rate < 8000 || rate > 96000 || bytes !== audio.size - 44 || bytes / (rate * 2) > 11) {
       return json({ error: "Expected a short mono PCM WAV segment." }, { status: 400 });
     }
@@ -51,8 +55,12 @@ export async function POST(request: Request) {
     const targets: typeof pair = isLanguage(firstTarget) && isLanguage(secondTarget) ? [firstTarget, secondTarget] : pair;
     const selected = form?.get("speaker");
     const speaker = selected === "0" ? 0 : selected === "1" ? 1 : undefined;
+    const purpose=form?.get("purpose")??"translate";
+    if ((purpose!=="translate" && purpose!=="transcribe") || (purpose==="transcribe" && pair) ||
+        ((first!==null || second!==null) && !pair))
+      return json({error:"Invalid audio operation."},{status:400});
     const { data: allowed, error } = await db.rpc("puente_consume_ai", { p_operation: pair ? "conversation_audio" : "translate" });
-    if (error) throw new Error("Quota lookup failed");
+    if (error || typeof allowed!=="boolean") return json({error:"Usage check unavailable."},{status:503});
     if (!allowed) return json({ error: "Audio translation rate limit reached." }, { status: 429 });
 
     const provider = new CommunicationProvider(key, user.id);
@@ -62,7 +70,7 @@ export async function POST(request: Request) {
     const sourceOverride = form?.get("sourceLanguage");
     const source = await provider.transcribe(audio, signal, isLanguage(sourceOverride) ? sourceOverride : undefined);
     const transcribedMs = Math.round(performance.now() - started);
-    const translated = source && form?.get("purpose") !== "transcribe"
+    const translated = source && purpose !== "transcribe"
       ? pair && targets ? await provider.routeBilingual(source, pair, targets, signal, speaker) : await provider.detectAndTranslate(source, language, signal, typeof context==="string" ? context.slice(-400) : undefined)
       : { translation: "", sourceLanguage: null };
     const translatedMs = Math.max(0, Math.round(performance.now() - started) - transcribedMs);

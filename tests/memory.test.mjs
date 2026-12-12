@@ -92,7 +92,7 @@ function fixture(available = rows, indexes = [0, 1, 2, 99]) {
     "../../../lib/languages": load("../../../lib/languages.ts"),
   };
   const route = {};
-  new Function("exports", "require", "process", outputText)(route, (name) => mocks[name] ?? load(name), {
+  new Function("exports", "require", "process", outputText)(route, (name) => mocks[name] ?? load(name.endsWith("/private-api") ? name+".ts" : name), {
     env: {
       NEXT_PUBLIC_SUPABASE_URL: "fixture",
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "fixture",

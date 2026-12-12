@@ -1,5 +1,11 @@
 # PUENTE — 12 de diciembre de 2026
 
+## Fase 7 · Verificación local aprobada, lanzamiento pendiente
+
+Se reforzaron los límites de solicitudes, la separación de cuotas, la privacidad de respuestas y registros y la limpieza de copias de recuperación al borrar Memoria. [Informe, presupuesto y controles pendientes](RELEASE.md). Sin migración nueva ni cambio de modelo. Preparar el reemplazo de síntesis y texto antes de los retiros del 6 y 14 de enero de 2027.
+
+Pasaron npm run check:release, 113 pruebas y 21 solicitudes al build en proceso, incluidos ES y EN. El SDK utilizó respuestas simuladas en las pruebas de contrato. Sin medición de costos reales. DNS impidió confirmar GitHub, Vercel y avisos recientes de npm. El entorno bloqueó PostgreSQL, puertos y navegadores. Faltan la validación SQL de Construir, la aceptación HTTPS con identidades independientes y la escucha física. No hubo despliegue ni escritura remota.
+
 ## Fase 6 · Refinamiento e integración local
 
 Navegación entre las cuatro áreas, historial de Memoria, invitaciones durante Ajustes, controles de captura, verificación de acceso al reconectar y recuperación por propietario. [Cambios, límites y protocolo de aceptación](INTEGRATION.md). Sin migración adicional. La ampliación de Construir sigue pendiente.

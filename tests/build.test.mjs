@@ -19,7 +19,7 @@ function loadModule(path, replacements, env = {}) {
   const load = createRequire(file);
   new Function("exports", "require", "process", outputText)(
     result,
-    (name) => replacements[name] ?? load(name),
+    (name) => replacements[name] ?? load(name.endsWith("/private-api") ? name+".ts" : name),
     { env },
   );
   return result;
@@ -215,4 +215,10 @@ test("recap returns proposed tasks without a database write", async () => {
     suggestions: ["Revisar"],
   });
   assert.deepEqual(reads, ["puente_room_messages", "puente_room_tasks"]);
+});
+
+test("ambiguous membership never returns cached translations or room data",async()=>{
+  const {request,reads}=api("unknown");
+  assert.equal((await request("room_translate")).status,404);
+  assert.deepEqual(reads,[]);
 });

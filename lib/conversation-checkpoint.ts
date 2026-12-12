@@ -40,3 +40,19 @@ export async function recoverConversations(
     }
   }
 }
+
+// Call only after confirmed cloud deletion. Keep other identities and preferences intact.
+export function clearRecoveryCopies(
+  storage: Storage,
+  owner: string,
+  listeningKey: string,
+  sessionId?: string,
+) {
+  if (!owner) throw Error("Missing owner");
+  const prefix = conversationOutboxPrefix(owner);
+  if (sessionId) storage.removeItem(prefix + sessionId);
+  else for (const key of Object.keys(storage)) if (key.startsWith(prefix)) storage.removeItem(key);
+  const draft = storage.getItem(listeningKey);
+  if (!draft) return;
+  if (!sessionId || JSON.parse(draft)?.id === sessionId) storage.removeItem(listeningKey);
+}

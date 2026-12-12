@@ -226,7 +226,7 @@ export default function SettingsExperience({ value, change, t, account, section,
           <p className="muted">{t("Invited members can read shared room content. Personal exports and deletion apply only to your own memory.", "Las personas invitadas pueden leer el contenido compartido de sus salas. La exportación y eliminación personales se aplican a tu propia memoria.")}</p>
           <div className="actions">{exportData && <button disabled={busy} onClick={() => void run(exportData, t("Export ready.", "Exportación lista."))}>{t("Export personal memory", "Exportar memoria personal")}</button>}
             {deleteData && <button className="danger" disabled={busy} onClick={() => {
-              const confirmed = window.prompt(t("This permanently deletes your personal memories. Enter PUENTE to confirm.", "Esto elimina permanentemente tus recuerdos personales. Escribí PUENTE para confirmar."));
+              const confirmed = window.prompt(t("This permanently deletes your personal memories, local drafts and pending copies on this device. Shared spaces remain intact. Enter PUENTE to confirm.", "Esto elimina tus recuerdos personales, borradores y copias pendientes de este dispositivo de forma permanente. Los espacios compartidos se conservan. Escribí PUENTE para confirmar."));
               if (confirmed === "PUENTE") void run(deleteData, t("Personal memory deleted.", "Memoria personal eliminada."));
             }}>{t("Delete personal memory", "Eliminar memoria personal")}</button>}</div>
         </>}

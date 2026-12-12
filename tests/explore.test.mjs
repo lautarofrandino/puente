@@ -53,7 +53,7 @@ function loadModule(path, replacements, env = {}) {
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}});
   const result = {};
   const load = createRequire(file);
-  new Function("exports","require","process",outputText)(result,name => replacements[name] ?? load(name),{env});
+  new Function("exports","require","process",outputText)(result,name => replacements[name] ?? load(name.endsWith("/private-api") ? name+".ts" : name),{env});
   return result;
 }
 

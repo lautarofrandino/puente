@@ -27,6 +27,7 @@ export function listeningStore(db: SupabaseClient, owner: string, initial?: stri
   }
   return {
     revision: () => revision,
+    drain: () => tail,
     write(draft: ExploreDraft, final = false) {
       const task = tail.then(async () => {
         if (outstanding) await commit(outstanding);

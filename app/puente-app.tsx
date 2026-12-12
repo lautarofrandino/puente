@@ -11,7 +11,7 @@ import { selectEvidence, type Citation } from "../lib/evidence";
 import { clockLabel, localLanguage, listeningTimings, matchingTrack, shouldSpeak } from "../lib/interpretation";
 import { openMicrophone } from "../lib/audio-capture";
 import { audioSegment, communicationRequest, CommunicationError } from "../lib/communication-client";
-import type { ConversationCheckpoint } from "../lib/conversation-checkpoint";
+import { clearRecoveryCopies, type ConversationCheckpoint } from "../lib/conversation-checkpoint";
 import { findMemories, memoryLabel, memoryTitle } from "../lib/memory-library";
 import { persistMemory } from "../lib/memory-adapter";
 import { describeBrowserVoice, describeVoiceError, type VoiceCode } from "../lib/voice-errors";
@@ -132,6 +132,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
   const [history, setHistory] = useState<Session[]>([]);
   const [moreHistory,setMoreHistory]=useState(false);
   const [historyState,setHistoryState]=useState<"loading"|"ready"|"error">("loading");
+  const [deleting,setDeleting]=useState(false);
   const [refreshHistory,setRefreshHistory]=useState(0);
   const [compare,setCompare]=useState<string[]>([]);
   const [selected, setSelected] = useState<Session | null>(null);
@@ -182,7 +183,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
     catch { setCheckpoint("failed"); }
   }, [owner]);
   useEffect(() => {
-    if (reviewing || !owner || !progress || !exploreOpen || mode !== "mic" || !canRecover) return;
+    if (deleting || reviewing || !owner || !progress || !exploreOpen || mode !== "mic" || !canRecover) return;
     let nextSync = 0;
     let syncing = false;
     let savedContent = "";
@@ -214,7 +215,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
     const interval = window.setInterval(write, 5000);
     window.addEventListener("pagehide", write);
     return () => { clearInterval(interval); window.removeEventListener("online",resumeSync); window.removeEventListener("pagehide",write); };
-  }, [reviewing, owner, progress, exploreOpen, mode, canRecover, sessionLanguage, preferences.language, status]);
+  }, [deleting, reviewing, owner, progress, exploreOpen, mode, canRecover, sessionLanguage, preferences.language, status]);
 
 
   useEffect(() => {
@@ -564,6 +565,46 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
     }
     setRecovery(null);
     setCheckpoint("idle");
+  }
+
+  async function deleteMemories(id?:string) {
+    if(!db || !owner || identity.current!==owner) throw Error(t("Check your session.","Revisá tu sesión."));
+    setDeleting(true);
+    try {
+      if(!id || draftId.current===id) await store.current?.drain();
+      if(identity.current!==owner) return;
+      const query=db.from("puente_sessions").delete().eq("owner_id",owner);
+      const result=id ? await query.eq("id",id).select("id").single() : await query;
+      if(result.error) throw Error(t("Could not delete cloud memories.","No se pudieron eliminar los recuerdos de la nube."));
+      if(identity.current!==owner) return;
+      if(!id || draftId.current===id){
+        resetDraft();
+        setExploreOpen(false);
+        setProgress(false);
+        setPersonal("");
+        setEvent(emptyEvent);
+        setConsent(false);
+      }
+      if(!id || recovery?.id===id) setRecovery(null);
+      setHistory(items=>id?items.filter(item=>item.id!==id):[]);
+      if(!id) setMoreHistory(false);
+      setSelected(null);
+      setAnswer("");
+      setQuestion("");
+      setHomeQuestion("");
+      setCitations([]);
+      setCompare([]);
+      setEditingNotes(false);
+      setEditTitle("");
+      setEditSummary("");
+      if(id) window.history.replaceState(window.history.state,"",areaAddress(new URL(location.href),view));
+      try {clearRecoveryCopies(localStorage,owner,draftKey(owner),id);}
+      catch {
+        const warning=t("Cloud deletion succeeded. Clear local site data before reconnecting to prevent pending copies from syncing.","Se borró la copia en la nube. Borrá los datos locales del sitio antes de reconectar para evitar que se sincronicen copias pendientes.");
+        setMessage(warning);
+        throw Error(warning);
+      }
+    } finally {setDeleting(false);}
   }
 
   function closeExplore() {
@@ -1057,7 +1098,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
 
   const outputWarning = outputIssue && <p role="status" className="notice">{describeVoiceError(outputIssue === true ? "voice_autoplay" : outputIssue, t)}</p>;
   const memoryView = view === "memory" || view === "assistant";
-  const lockNavigation=active || busy || navigationLocked;
+  const lockNavigation=active || busy || deleting || navigationLocked;
   const activeSection = navigation.find(([id]) => id === view)!;
   const displaySearch = search.trim().toLocaleLowerCase();
   const visibleHistory=useMemo(()=>findMemories(history,category,search),[history,category,search]);
@@ -1160,14 +1201,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
               }
               downloadJson("puente-memory.json", records);
             } : undefined}
-            deleteData={db && auth ? async () => {
-              const { error } = await db.from("puente_sessions").delete().eq("owner_id", auth.user.id);
-              if (error) throw error;
-              if(identity.current!==auth.user.id) return;
-              setHistory([]);
-              setMoreHistory(false);
-              setSelected(null);
-            } : undefined}
+            deleteData={db && auth ? ()=>deleteMemories() : undefined}
           /> :
           view === "connect" ? <div className="stack connect-workspace">
               <div className="connect-back">
@@ -1554,17 +1588,8 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
                 </details>}
                 {answer && <p className="notice whitespace-pre-wrap" role="status" lang={selected.language}>{answer}</p>}
                 <div><button className="danger" disabled={busy} onClick={() => {
-                  if (!window.confirm(t("Delete this session permanently?", "¿Eliminar esta sesión de forma permanente?"))) return;
-                  void perform(async () => {
-                    const { error } = await db.from("puente_sessions").delete().eq("id", selected.id).eq("owner_id",auth.user.id).select("id").single();
-                    if(identity.current!==owner) return;
-                    if (error) throw error;
-                    setHistory((items) => items.filter((item) => item.id !== selected.id));
-                    setSelected(null);
-                    window.history.replaceState(window.history.state,"",areaAddress(new URL(location.href),view));
-                    setAnswer("");
-                    setQuestion("");
-                  });
+                  if (!window.confirm(t("Permanently delete this session and its pending copies on this device?", "¿Eliminar esta sesión y sus copias pendientes en este dispositivo de forma permanente?"))) return;
+                  void perform(()=>deleteMemories(selected.id));
                 }}>{t("Delete session", "Eliminar sesión")}</button></div>
               </article>}
             </div>}

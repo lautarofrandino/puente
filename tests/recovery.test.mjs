@@ -53,3 +53,32 @@ test("failed and superseded saves preserve the pending text", async () => {
   assert.equal(storage[old], "newer");
   assert.ok(storage[failed]);
 });
+
+import { clearRecoveryCopies } from "../lib/conversation-checkpoint.ts";
+import { draftKey } from "../lib/explore.ts";
+test("confirmed single deletion only clears that owner's matching recovery records", async () => {
+  const { storage, put, job } = fixture();
+  put("a", "removed");
+  put("a", "retained");
+  const other = put("b", "removed");
+  storage[draftKey("a")] = JSON.stringify({ id: "retained" });
+  clearRecoveryCopies(storage, "a", draftKey("a"), "removed");
+  assert.ok(storage[other]);
+  assert.ok(storage[draftKey("a")]);
+  const sent = [];
+  await recoverConversations(storage, "a", job.signal, async (row) => sent.push(row.id));
+  assert.deepEqual(sent, ["retained"]);
+  clearRecoveryCopies(storage, "a", draftKey("a"), "retained");
+  assert.equal(storage[draftKey("a")], undefined);
+});
+test("bulk personal deletion preserves preferences and other identities", () => {
+  const { storage, put } = fixture();
+  put("a", "1");
+  put("a", "2");
+  const other = put("b", "1");
+  storage[draftKey("a")] = "unreadable";
+  storage[draftKey("b")] = "other";
+  storage.preferences = "kept";
+  clearRecoveryCopies(storage, "a", draftKey("a"));
+  assert.deepEqual(Object.keys(storage), [other, draftKey("b"), "preferences"]);
+});

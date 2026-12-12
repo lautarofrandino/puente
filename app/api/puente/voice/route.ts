@@ -1,3 +1,4 @@
+import { boundedBody } from "../../../../lib/private-api";
 import { createClient } from "@supabase/supabase-js";
 import { isLanguage } from "../../../../lib/languages";
 import { supportedVoices } from "../../../../lib/preferences";
@@ -31,7 +32,9 @@ export async function POST(request: Request) {
     const { data: { user }, error: authError } = await db.auth.getUser(token);
     if (authError && (authError.name === "AuthRetryableFetchError" || (authError.status ?? 0) >= 500)) return fail("voice_auth_unavailable", 503);
     if (!user || authError) return fail("voice_session", 401);
-    const raw = await request.text();
+    const input=await boundedBody(request,24000);
+    if(!input) return fail("voice_invalid_request",413);
+    const raw=await input.text();
     if (raw.length > 8000) return fail("voice_invalid_request", 413);
     const body = (() => { try { return JSON.parse(raw); } catch { return null; } })();
     const language: unknown = body?.language;
@@ -41,16 +44,14 @@ export async function POST(request: Request) {
         !supportedVoices.some((allowed) => allowed === voice)) return fail("voice_invalid_request", 400);
 
     stage = "quota";
-    const currentQuota = await db.rpc("puente_consume_voice");
-    const legacyQuota = currentQuota.error?.code === "PGRST202" || currentQuota.error?.code === "42883";
-    const quota = legacyQuota ? await db.rpc("puente_consume_ai", { p_operation: "translate" }) : currentQuota;
-    const rpc = legacyQuota ? "puente_consume_ai" : "puente_consume_voice";
+    const rpc = "puente_consume_voice";
+    const quota = await db.rpc(rpc);
     const dbCode = typeof quota.error?.code === "string" && /^(?:[A-Z0-9]{5}|PGRST[0-9]{3})$/.test(quota.error.code)
       ? quota.error.code : undefined;
     const diagnostic = { rpc, dbStatus: quota.status, ...(dbCode && { dbCode }) };
     if (dbCode === "PGRST202" || dbCode === "42883") return fail("voice_quota_migration", 503, diagnostic);
     if (quota.error || typeof quota.data !== "boolean") return fail("voice_quota_unavailable", 503, diagnostic);
-    if (!quota.data) return fail(legacyQuota ? "voice_quota_migration" : "voice_quota_exhausted", legacyQuota ? 503 : 429);
+    if (!quota.data) return fail("voice_quota_exhausted", 429);
 
     stage = "provider";
     const provider = new CommunicationProvider(key, user.id);
@@ -63,7 +64,7 @@ export async function POST(request: Request) {
     if (!wave || wave.peak <= 128) return fail("voice_invalid_audio", 502);
     return new Response(bytes, {
       headers: { "Content-Type": "audio/wav", "Cache-Control": "private, no-store",
-        "Server-Timing": `speech_headers;dur=${headersMs}`, ...(legacyQuota && { "X-Puente-Voice-Quota": "legacy" }) },
+        "Server-Timing": `speech_headers;dur=${headersMs}` },
     });
   } catch (error) {
     if (stage !== "provider") return fail(stage === "auth" ? "voice_auth_unavailable" : "voice_quota_unavailable", 503);
