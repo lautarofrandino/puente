@@ -16,7 +16,7 @@ El historial activo mezcla mensajes persistidos y eventos por ID. Se muestran lo
 
 Invitar agrupa el enlace, código, vencimiento, acciones del dispositivo y revocación. Chat abre el historial sin cerrar la captura. Conversar por voz en Mensajes cambia la vista de la sesión existente. No llama ni hace sonar el dispositivo del otro usuario. Los turnos siguen siendo de hasta ocho segundos. En persona conserva los modos anteriores. Las notas de voz comparten la transcripción, sin almacenar la grabación original.
 
-## Preview y aceptación antes de Explorar
+## Preview y aceptación en el refinamiento final
 
 En Vercel comprobar que el proyecto vinculado es PUENTE y que Preview usa Supabase de pruebas autorizado. Si apunta a producción o no se puede determinar, detenerse. No copiar secretos. En Ghostty desde la rama connection/development ejecutar:
 

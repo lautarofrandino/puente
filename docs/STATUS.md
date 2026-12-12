@@ -1,12 +1,16 @@
 # PUENTE — 11 de diciembre de 2026
 
-## Prioridad actual · Aceptación de Conectar
+## Fase 3 · Explorar en validación
+
+La revisión 8aaa8f1 incorpora escucha autorizada, borrador local opcional, notas, marcas, eventos, importación de texto, aprendizajes y consulta en Memoria. Ver [auditoría, límites y prueba manual](EXPLORE.md). Pasaron TypeScript, build, 55 pruebas locales, control de espacios y escaneo de secretos. El servidor local falló con EPERM al abrir el puerto. Pendientes el flujo real con Supabase y OpenAI, el diagnóstico del 502 previo, audio, latencia, duración y revisión visual móvil y escritorio. No se aplicó SQL.
+
+## Conectar · Cierre provisional por decisión del usuario
 
 El usuario confirmó voz traducida entre dos participantes en la revisión anterior. Observó reconexiones intermitentes, pérdida del nombre y una interfaz administrativa. Se revisaron suscripciones, recuperación del feed y de la identidad, estado del micrófono, sala, invitaciones, chat y transición desde Mensajes. Se mantuvieron los motores existentes y se armonizaron los avatares de En persona. No se cambiaron migraciones, claves, producción ni AION.
 
 Pasaron TypeScript, build, 48 pruebas locales, revisión de espacios y escaneo de secretos. Las pruebas controladas cubren reingreso, desmontaje, clientes independientes, deduplicación, traducción de prueba, cola y renderizado en español. Chrome y Chromium terminaron con códigos 134 y 133. PostgreSQL 17 está instalado pero el entorno impide shmget. El usuario ya confirmó el PASS de la base anterior. El DNS impidió contactar Vercel. No hay mediciones físicas de esta revisión ni Preview publicada desde este entorno.
 
-Siguiente paso en [CONNECT_REMOTE.md](CONNECT_REMOTE.md). Confirmar el entorno Preview, realizar la prueba HTTPS y registrar reconexión, entrega, audio, permisos, Memoria y diseño responsive. Si pasa, avanzar con Explorar. WebRTC entre participantes, audio original y mezcla, interpretación continua remota, paginación y notas con audio persistido quedan para una segunda etapa. No atribuir una caída a Supabase sin evidencia.
+Refinamiento final de estabilidad, Mensajes, diseño y comunicación simultánea en [CONNECT_REMOTE.md](CONNECT_REMOTE.md). Confirmar el entorno Preview, realizar la prueba HTTPS y registrar reconexión, entrega, audio, permisos, Memoria y diseño responsive. WebRTC entre participantes, audio original y mezcla, interpretación continua remota, paginación y notas con audio persistido quedan para una segunda etapa. No atribuir una caída a Supabase sin evidencia.
 
 ### Inventario remoto posterior a la reparación
 
@@ -21,7 +25,7 @@ Al inicio, connection/development (c8a7eaa) incluía main (b3b1bad) y cinco comm
 | Área | Código recuperado | Evidencia pendiente |
 | --- | --- | --- |
 | Conectar | local-conversation, build-room y remote-call-stage, turnos, presencia, mensajes, consentimiento y checkpoints | Voz presencial confirmada por el fundador. Validar continuidad, eco, interrupciones, dos dispositivos y reconexión. Las salas comparten texto y voz sintetizada por turnos. |
-| Explorar | Intérprete en puente-app, WebRTC con proveedor, segmentos, marcas y guardado de eventos | Sigue siendo relevante el 502 de credenciales en api/puente. Confirmar respuesta actual y fallback. Faltan validación prolongada, importación y organización por evento. |
+| Explorar | Intérprete en puente-app, WebRTC con proveedor, segmentos, marcas y guardado de eventos | Sigue siendo relevante el 502 de credenciales en api/puente. Confirmar respuesta actual y fallback. La fase 3 incorpora importación de texto y organización por evento. Falta validación prolongada. |
 | Construir | Salas, miembros, invitaciones, traducción, tareas, ideas, decisiones y memoria compartida | Probar RLS y sincronización con dos cuentas. Falta verificar asignaciones y audio de equipo. |
 | Memoria | Sesiones, segmentos, consultas, exportación, guardado incremental y registros de equipo | Probar persistencia, recuperación, aislamiento y eliminación. Revisar trazabilidad y relaciones entre fuentes. |
 
