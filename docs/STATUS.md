@@ -1,5 +1,11 @@
 # PUENTE — 12 de diciembre de 2026
 
+## Fase 6 · Refinamiento e integración local
+
+Navegación entre las cuatro áreas, historial de Memoria, invitaciones durante Ajustes, controles de captura, verificación de acceso al reconectar y recuperación por propietario. [Cambios, límites y protocolo de aceptación](INTEGRATION.md). Sin migración adicional. La ampliación de Construir sigue pendiente.
+
+Pasaron 96 pruebas controladas, TypeScript, build, revisión de espacios y escaneo de secretos. El renderizado estático cubre las áreas principales en español. Chrome y Chromium terminaron con 134 y 133, el puerto local con EPERM y PostgreSQL 17 con error en shmget. GitHub y Vercel siguen sin verificación remota por DNS. Sin despliegue ni cambios en producción. Validar con cuentas independientes y dispositivos antes de declarar estable.
+
 ## Fase 5 · Memoria e integración en validación
 
 Inicio, Conectar, Explorar y Construir confluyen en la biblioteca personal. Se añadió búsqueda por palabras y área, carga de páginas anteriores, contexto histórico del proyecto, revisión de borradores y comparación explícita de dos a seis transcripciones personales con fuentes navegables. La selección se verifica por propietario antes de consumir cuota. [Recorrido y pruebas pendientes](MEMORY.md).

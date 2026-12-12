@@ -75,3 +75,29 @@ export function mergeRoomFeed<T extends { id: string; created_at: string }>(curr
 export function retryDelay(attempt: number) {
   return Math.min(30000, 4000 * 2 ** Math.min(attempt, 3));
 }
+
+// A network failure leaves membership unknown. Only an explicit denial revokes access.
+export function membershipMonitor(
+  read:()=>PromiseLike<{data:unknown;error:unknown}>,
+  report:(state:"allowed"|"denied"|"unknown")=>void,
+) {
+  let active=true;
+  let running=false;
+  let again=false;
+  async function check(){
+    if(!active) return;
+    if(running){again=true;return;}
+    running=true;
+    let state:"allowed"|"denied"|"unknown"="unknown";
+    try {
+      const {data,error}=await read();
+      if(!error && typeof data==="boolean") state=data?"allowed":"denied";
+    } catch { /* A retry follows on resume or the next heartbeat. */ }
+    running=false;
+    if(!active) return;
+    if(state==="denied") active=false;
+    report(state);
+    if(again && active){again=false;await check();}
+  }
+  return {check,dispose:()=>{active=false;}};
+}

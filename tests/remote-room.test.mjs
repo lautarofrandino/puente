@@ -129,3 +129,35 @@ test("a failed join reports the failure and a remount can retry", async () => {
   close();
   assert.equal(live, false);
 });
+
+import { membershipMonitor } from "../lib/remote-room.ts";
+test("failed transport never masquerades as revoked membership or success",async()=>{
+  const states=[];
+  const reads=[()=>Promise.reject(Error("offline")),()=>({data:false,error:"timeout"}),()=>({data:null}),()=>({data:true}),()=>({data:false})];
+  const monitor=membershipMonitor(()=>reads.shift()(),state=>states.push(state));
+  for(let i=0;i<6;i++) await monitor.check();
+  assert.deepEqual(states,["unknown","unknown","unknown","allowed","denied"]);
+});
+test("resume bursts share one in-flight membership request and at most one follow-up",async()=>{
+  let finish;
+  let count=0;
+  const states=[];
+  const monitor=membershipMonitor(()=>++count===1 ? new Promise(resolve=>finish=resolve):Promise.resolve({data:false}),state=>states.push(state));
+  const first=monitor.check();
+  await Promise.all([monitor.check(),monitor.check(),monitor.check()]);
+  assert.equal(count,1);
+  finish({data:true});
+  await first;
+  assert.equal(count,2);
+  assert.deepEqual(states,["allowed","denied"]);
+});
+test("a late membership result from a closed room cannot close a new room",async()=>{
+  let finish;
+  const states=[];
+  const monitor=membershipMonitor(()=>new Promise(resolve=>finish=resolve),state=>states.push(state));
+  const task=monitor.check();
+  monitor.dispose();
+  finish({data:false});
+  await task;
+  assert.deepEqual(states,[]);
+});

@@ -59,7 +59,7 @@ function load(file,fixture={},transform=x=>x) {
 
 test("Spanish listening setup and active view render without technical switches",()=>{
   for(const active of [false,true]){
-    const App=load("../app/puente-app.tsx",{"@supabase/supabase-js":{createClient:()=>({})}},s=>s
+    const App=load("../app/puente-app.tsx",{"./area-nav":load("../app/area-nav.tsx"),"@supabase/supabase-js":{createClient:()=>({})}},s=>s
       .replace("useState<AuthSession | null>(null)",'useState({user:{id:"self",is_anonymous:true}})')
       .replace("[exploreOpen, setExploreOpen] = useState(false)","[exploreOpen, setExploreOpen] = useState(true)")
       .replace('>("idle");\n  const [busy',active?'>("listening");\n  const [busy':'>("idle");\n  const [busy')
@@ -101,4 +101,22 @@ test("segment fallback flushes speech at a pause and continues capturing while t
   release();await capture.stop();
   assert.equal(calls.length,2);
   assert.equal(calls[1].start,calls[0].duration);
+});
+
+test("signed-in Spanish shell renders every area with the real navigation and landing components",()=>{
+  const App=load("../app/puente-app.tsx",{
+    "./area-nav":load("../app/area-nav.tsx"),
+    "./connected-world":load("../app/connected-world.tsx"),
+    "./build-room":load("../app/build-room.tsx"),
+    "./explore-home":load("../app/explore-home.tsx"),
+    "@supabase/supabase-js":{createClient:()=>({})},
+  },s=>s.replace("useState<AuthSession | null>(null)",'useState({user:{id:"self",is_anonymous:false}})')).default;
+  const pages={home:"El mundo habla tu idioma.",connect:"En persona",build:"Crear espacio",live:"Comenzar a escuchar",memory:"Memoria personal",assistant:"Preguntale al asistente"};
+  for(const [initialView,text] of Object.entries(pages)){
+    const html=renderToStaticMarkup(createElement(App,{initialView,initialLocale:"es"}));
+    assert.ok(html.includes(text),initialView);
+    assert.equal(html.includes("Áreas principales"),initialView!=="home");
+    assert.equal((html.match(/aria-current="page"/g)??[]).length,["home","assistant"].includes(initialView)?0:1);
+    assert.doesNotMatch(html,/undefined|>null</);
+  }
 });

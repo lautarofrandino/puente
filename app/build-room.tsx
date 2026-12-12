@@ -5,7 +5,7 @@ import { supportedVoices, type Preferences } from "../lib/preferences";
 import ProjectBoard, { type Task, type Member } from "./project-board";
 import TeamMemory from "./team-memory";
 import RemoteCallStage from "./remote-call-stage";
-import { mergeRoomFeed, roomSubscription, retryDelay, peerFromPresence, takeTranslatedTurns, invitationCode, roomErrorCode, type RoomPeer } from "../lib/remote-room";
+import { membershipMonitor, mergeRoomFeed, roomSubscription, retryDelay, peerFromPresence, takeTranslatedTurns, invitationCode, roomErrorCode, type RoomPeer } from "../lib/remote-room";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ArrowUpRight, Copy, Mic, Plus, Search, Send, Share2, Users, Volume2 } from "lucide-react";
 import { describeBrowserVoice, describeVoiceError } from "../lib/voice-errors";
@@ -20,7 +20,8 @@ type Message = { id: string; sender_id: string; body: string; created_at: string
 type Translate = (en: string, es: string) => string;
 type Ask = <T>(operation: string, payload: object, signal?: AbortSignal) => Promise<T>;
 
-export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onSave, privateRoom = false, preferredChannel = "general", connectionMode, profileName, updatePreferences, onPrivateSave, guest = false }: {
+export function BuildRoom({ onLock, db, userId, ai, t, defaultLanguage, preferences, onSave, privateRoom = false, preferredChannel = "general", connectionMode, profileName, updatePreferences, onPrivateSave, guest = false }: {
+  onLock?: (locked:boolean)=>void;
   db: SupabaseClient; userId: string; ai: Ask; t: Translate; privateRoom?: boolean;
   defaultLanguage: Language;
   preferences: Preferences;
@@ -59,6 +60,8 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
   const [presenceRetry, setPresenceRetry] = useState(0);
   const [resumeEpoch, setResumeEpoch] = useState(0);
   const [feedRetry, setFeedRetry] = useState(0);
+  const verifyMembership=useRef<()=>void>(()=>{});
+  const [accessUncertain,setAccessUncertain]=useState(false);
   const [offline, setOffline] = useState(false);
   const [peerAway, setPeerAway] = useState(false);
   const [peerGone, setPeerGone] = useState(false);
@@ -159,6 +162,10 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
+  useEffect(()=>{
+    onLock?.(busy || voiceState!=="idle");
+    return ()=>onLock?.(false);
+  },[onLock,busy,voiceState]);
   const runningAction = useRef(false);
   const [connected, setConnected] = useState(false);
   const inviteParam = privateRoom ? "connect" : "room";
@@ -252,7 +259,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
   }, []);
 
   const presenceDown = presenceError || online === null;
-  const recovering = !connected || presenceDown;
+  const recovering = !connected || presenceDown || accessUncertain;
   useEffect(() => {
     if (!room || !privateRoom) return;
     if (recovering || offline) {
@@ -268,13 +275,25 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
   }, [room, privateRoom, recovering, offline]);
   useEffect(() => {
     if (!room) return;
+    let disposed=false;
     const resume = () => {
+      if(disposed) return;
       setOffline(!navigator.onLine);
-      if (document.hidden || !navigator.onLine) return;
+      if(!navigator.onLine){
+        setAccessUncertain(true);
+        setVoiceConsent(false);
+        if(voiceBusy.current){
+          cancelVoice();
+          setNotice(translateLabel.current("Voice interrupted. Check history before retrying.","Voz interrumpida. Revisá el historial antes de reintentar."));
+        }
+        stopPlayback();
+        return;
+      }
+      if(document.hidden) return;
+      verifyMembership.current();
       setResumeEpoch(n => n + 1);
       if (!db.realtime.isConnected()) setFeedRetry(n => n + 1);
       if (!trackPresence.current) setPresenceRetry(n => n + 1);
-      void refreshRoom.current();
       trackPresence.current?.(visibleName.current, presenceLanguage.current, speakingRef.current);
     };
     setOffline(!navigator.onLine);
@@ -286,6 +305,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
       if (event === "TOKEN_REFRESHED") queueMicrotask(resume);
     });
     return () => {
+      disposed=true;
       data.subscription.unsubscribe();
       window.removeEventListener("online", resume);
       window.removeEventListener("offline", resume);
@@ -384,7 +404,6 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
     let mounted = true;
     let request = 0;
     let ready = false;
-    let permissionCheckRunning = false;
     let live = false;
     let scheduled: ReturnType<typeof setTimeout> | undefined;
     function acceptMessages(rows: Message[]) {
@@ -456,28 +475,27 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
         });
       return () => db.removeChannel(channel);
     }, () => setConnected(false));
-    void refresh();
-    const poll = setInterval(() => {
-      if (permissionCheckRunning) return;
-      permissionCheckRunning = true;
-      void db.rpc("puente_room_member", { p_room: room.id }).then(({ data, error }) => {
-        permissionCheckRunning = false;
-        if (!mounted) return;
-        if (!error && data === false) {
-          voiceAbort.current?.abort();
-          if (voiceTimer.current) clearTimeout(voiceTimer.current);
-          voiceStop.current = null;
-          voiceBusy.current = false;
-          setVoiceState("idle");
-          stopPlayback();
-          setRooms((entries) => entries.filter((entry) => entry.id !== room.id));
+    const monitor=membershipMonitor(
+      ()=>db.rpc("puente_room_member",{p_room:room.id}).abortSignal(AbortSignal.timeout(10000)),
+      state=>{
+        if(state==="denied"){
+          cancelVoice();
+          setRooms(entries=>entries.filter(entry=>entry.id!==room.id));
           enter(null);
-          setNotice(translateLabel.current("You no longer have access to this room.", "Ya no tenés acceso a esta sala."));
-        } else void refresh();
-      });
-    }, 12_000);
+          setNotice(translateLabel.current("You no longer have access to this room.","Ya no tenés acceso a esta sala."));
+          return;
+        }
+        setAccessUncertain(state==="unknown" || !navigator.onLine);
+        if(state==="allowed" && navigator.onLine) void refresh();
+      }
+    );
+    verifyMembership.current=monitor.check;
+    void monitor.check();
+    const poll=setInterval(()=>{if(navigator.onLine) void monitor.check();},12000);
     return () => {
       mounted = false;
+      monitor.dispose();
+      verifyMembership.current=()=>{};
       refreshRoom.current = async () => {};
       clearInterval(poll);
       if (scheduled) clearTimeout(scheduled);
@@ -529,7 +547,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
   useEffect(() => { playbackChoice.current = preferredVoice; }, [preferredVoice]);
 
   useEffect(() => {
-    if (!room || !pendingIds || translationError || translationRunning) return;
+    if (!room || offline || accessUncertain || !pendingIds || translationError || translationRunning) return;
     const run = lastRun.current;
     const ids = pendingIds.split(",");
     const controller = new AbortController();
@@ -555,10 +573,10 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
           if (!controller.signal.aborted) setTranslationRunning(false);
         }
       });
-  }, [db, room, language, pendingIds, translationError, translationRunning, privateRoom]);
+  }, [db, room, language, pendingIds, translationError, translationRunning, privateRoom, offline, accessUncertain]);
 
   useEffect(() => {
-    if (!room || !autoVoice || !voiceEnabled.current) return;
+    if (!room || offline || accessUncertain || !autoVoice || !voiceEnabled.current) return;
     for (const id of speakable.current) {
       if (!messages.some(row => row.id === id)) speakable.current.delete(id);
     }
@@ -576,7 +594,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
         onError: code => setNotice(describeVoiceError(code, translateLabel.current)),
       });
     }
-  }, [db, room, translations, autoVoice, voiceState, language, privateRoom, messages]);
+  }, [db, room, translations, autoVoice, voiceState, language, privateRoom, messages, offline, accessUncertain]);
 
   function enableAudio() {
     void unlockPlayback().catch(() => setNotice(describeVoiceError("voice_autoplay", translateLabel.current)));
@@ -642,6 +660,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
       editedName.current=false;
       setDisplayName(profileName??"");
     }
+    setAccessUncertain(!!next);
     setRoom(next);
     setVoiceView(false);
     autoScroll.current = true;
@@ -737,7 +756,9 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
   }
 
   function cancelVoice() {
+    setVoiceConsent(false);
     voiceAbort.current?.abort();
+    voiceAbort.current=null;
     if (voiceTimer.current) clearTimeout(voiceTimer.current);
     voiceStop.current = null;
     voiceBusy.current = false;
@@ -752,16 +773,23 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
     if (voiceTimer.current) clearTimeout(voiceTimer.current);
     setVoiceState("processing");
     resetVoiceLevel();
+    const job=voiceAbort.current;
     try { await end(); } finally {
-      voiceAbort.current?.abort();
-      setVoiceState("idle");
-      voiceBusy.current = false;
-      if (!remote) setVoiceConsent(false);
+      if(voiceAbort.current===job){
+        job?.abort();
+        setVoiceState("idle");
+        voiceBusy.current = false;
+        if (!remote) setVoiceConsent(false);
+      }
     }
   }
 
   async function startVoice(authorized = voiceConsent) {
     if (!authorized || !supportsChannels || voiceState !== "idle") return;
+    if(!navigator.onLine || accessUncertain){
+      setNotice(t("Wait for the room to reconnect.","Esperá a que la sala vuelva a conectarse."));
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext) {
       setNotice(t("Microphone is unavailable in this browser.", "El micrófono no está disponible en este navegador."));
       return;
@@ -831,6 +859,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
         ? t("Microphone permission was denied.", "No se concedió permiso de micrófono.")
         : t("Could not open the microphone.", "No se pudo abrir el micrófono."));
       controller.abort();
+      if(voiceAbort.current!==controller) return;
       voiceBusy.current = false;
       setVoiceState("idle");
     }
@@ -1045,9 +1074,10 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
         })}>{t("Leave room", "Salir de la sala")}</button>}
       </div>
       {!privateRoom&&issuedInvite&&<label>{t("Invitation link · 24 hours","Enlace de invitación · 24 horas")}<input readOnly onFocus={e=>e.target.select()} value={invitationLink(issuedInvite)}/><code>{issuedInvite}</code></label>}
+      {accessUncertain&&!disconnected&&<small className="connection-warning" role="status">{t("Checking room access…","Verificando acceso a la sala…")}</small>}
       {disconnected && <p className="connection-warning" role="status">{t("Disconnected", "Sin conexión")} <button onClick={() => { setPresenceError(true); setConnected(false); setPresenceRetry(value => value + 1); setFeedRetry(value => value + 1); }}>{t("Reconnect", "Reconectar")}</button></p>}
       {remote && <>
-        <RemoteCallStage key={room.id} self={{ name: displayName.trim(), language, speaking, muted: voiceState !== "recording", source: preferences.source === "auto" ? undefined : preferences.source }} peer={peer && { ...peer, name: peer.name || messages.findLast(row => row.sender_id === peer.id)?.speaker_name }} connected={connected}
+        <RemoteCallStage key={room.id} self={{ name: displayName.trim(), language, speaking, muted: voiceState !== "recording", source: preferences.source === "auto" ? undefined : preferences.source }} peer={peer && { ...peer, name: peer.name || messages.findLast(row => row.sender_id === peer.id)?.speaker_name }} connected={connected && !accessUncertain}
           unread={unread} disconnected={disconnected} peerAway={stale} peerGone={peerGone}
           presenceReady={!presenceDown} voiceState={voiceState} autoplay={autoVoice} captions={showVoiceCaptions} chat={chatOpen} settings={roomSettings} t={t}
           microphone={() => {
@@ -1237,8 +1267,8 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
             <label className="check"><input type="checkbox" checked={voiceConsent} disabled={voiceState !== "idle"} onChange={(event) => setVoiceConsent(event.target.checked)} />
               {t("Send audio to OpenAI for transcription. Only text is shared here.", "Enviar el audio a OpenAI para transcribirlo. En la sala solo se comparte el texto.")}</label>
             <div className="actions">
-              {voiceState === "idle" && <button disabled={!voiceConsent || busy} onClick={() => void startVoice()}><Mic size={17} />{t("Record voice message", "Grabar mensaje de voz")}</button>}
-              {voiceState === "opening" && <button onClick={() => voiceAbort.current?.abort()}>{t("Cancel", "Cancelar")}</button>}
+              {voiceState === "idle" && <button disabled={!voiceConsent || busy || offline || accessUncertain} onClick={() => void startVoice()}><Mic size={17} />{t("Record voice message", "Grabar mensaje de voz")}</button>}
+              {voiceState === "opening" && <button onClick={cancelVoice}>{t("Cancel", "Cancelar")}</button>}
               {voiceState === "recording" && <button onClick={() => void stopVoice()}>{t("Stop and send", "Detener y enviar")}</button>}
               {voiceState === "recording" && <button onClick={() => {
                 cancelVoice();
@@ -1250,14 +1280,14 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
           </div>}
           {(privateRoom||channel==="general") && (!remote || chatOpen) && <form className="stack" onSubmit={(event) => {
             event.preventDefault();
-            if (offline || busy || !message.trim() || (privateRoom && voiceState !== "idle")) return;
+            if (offline || accessUncertain || busy || !message.trim() || (privateRoom && voiceState !== "idle")) return;
             void run(async () => {
               await sendMessage(message.trim(), privateRoom ? "general" : channel);
               setMessage(current => current === message ? "" : current);
             });
           }}>
             <label>{t("Your message", "Tu mensaje")}<textarea value={message} onChange={(event) => setMessage(event.target.value)} maxLength={1200} rows={2} required /></label>
-            <div><button className="primary" disabled={offline || busy || !message.trim() || (privateRoom && voiceState !== "idle")}><Send size={16} />{t("Send", "Enviar")}</button></div>
+            <div><button className="primary" disabled={offline || accessUncertain || busy || !message.trim() || (privateRoom && voiceState !== "idle")}><Send size={16} />{t("Send", "Enviar")}</button></div>
           </form>}
           {privateRoom && delivery !== "idle" && (!remote || chatOpen || delivery !== "stored") && <p role="status">{delivery === "sending" ? t("Sending…", "Enviando…")
             : delivery === "stored" ? t("Saved in this conversation", "Guardado en esta conversación") : t("Delivery unconfirmed", "Envío sin confirmar")}</p>}

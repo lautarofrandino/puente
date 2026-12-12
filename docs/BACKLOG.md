@@ -34,3 +34,8 @@
 - Validar con dos identidades, segundo navegador, más de 100 sesiones y pérdida de acceso a una fuente durante la consulta.
 - Búsqueda paginada en servidor, navegación a la intervención exacta y detección de conflictos entre pestañas. Mantener las notas personales fuera de la comparación.
 - Evaluar fidelidad de las respuestas multilingües contra las citas y medir tiempos y consumo con fuentes extensas.
+
+## Fase 6 · Validación integral
+
+- Ejecutar [aceptación en desarrollo](INTEGRATION.md) y adjuntar resultados de navegador, aislamiento, red, audio y costos.
+- Revisar salida con texto pendiente, conflictos entre pestañas, reenvío manual tras confirmación perdida y continuidad de invitaciones tras autenticación en otro dispositivo.

@@ -13,7 +13,7 @@ import { voicePreview } from "../lib/voice-preview";
 import { listen, RealtimeConnectionError } from "../lib/realtime";
 import { retryAudioRequest } from "../lib/communication-client";
 
-import { conversationOutboxPrefix, type ConversationCheckpoint, type ConversationTurn as Turn } from "../lib/conversation-checkpoint";
+import { recoverConversations, conversationOutboxPrefix, type ConversationCheckpoint, type ConversationTurn as Turn } from "../lib/conversation-checkpoint";
 import { streamCheckpoint } from "../lib/stream-checkpoint";
 
 const streamingPreview = process.env.NEXT_PUBLIC_PUENTE_STREAMING_PREVIEW !== "0";
@@ -25,7 +25,8 @@ type Side = 0 | 1;
 type Participant = { language: Language; source: Language | "auto"; voice: string; rate: number; volume: number };
 const other = (side: Side): Side => side === 0 ? 1 : 0;
 
-export default function LocalConversation({ ownerId, preferences, token, onCheckpoint, onSave, onExit, t }: {
+export default function LocalConversation({ onLock, ownerId, preferences, token, onCheckpoint, onSave, onExit, t }: {
+  onLock?: (locked:boolean)=>void;
   ownerId: string; preferences: Preferences; token: TokenProvider;
   onCheckpoint: (snapshot: ConversationCheckpoint) => Promise<void>;
   onSave: (snapshot: ConversationCheckpoint) => Promise<void>;
@@ -97,6 +98,10 @@ export default function LocalConversation({ ownerId, preferences, token, onCheck
   const controls = conversationControls(state, continuous || streaming, start.current !== 0);
   const capturing = state === "opening" || state === "listening" || state === "translating" || state === "reconnecting";
   const canSpeak = controls.canRecord;
+  useEffect(()=>{
+    onLock?.(capturing || state==="saving");
+    return ()=>onLock?.(false);
+  },[onLock,capturing,state]);
 
   function cancelWork() {
     streamStop.current = null;
@@ -137,24 +142,22 @@ export default function LocalConversation({ ownerId, preferences, token, onCheck
   }, [state, controls.finished]);
 
   useEffect(() => {
-    const prefix = conversationOutboxPrefix(ownerId);
-    async function recover() {
-      let keys: string[];
-      try { keys = Object.keys(localStorage); } catch { return; }
-      for (const key of keys.filter((entry) => entry.startsWith(prefix))) {
-        const serialized = localStorage.getItem(key);
-        if (!serialized) continue;
-        try {
-          const { expiresAt, checkpoint } = JSON.parse(serialized) as { expiresAt: number; checkpoint: ConversationCheckpoint };
-          if (expiresAt < Date.now()) { localStorage.removeItem(key); continue; }
-          await checkpointCallback.current(checkpoint);
-          if (localStorage.getItem(key) === serialized) localStorage.removeItem(key);
-        } catch { /* Keep unacknowledged authorized text available for a subsequent retry. */ }
-      }
+    const controller=new AbortController();
+    let running=false;
+    async function recover(){
+      if(running || controller.signal.aborted) return;
+      running=true;
+      try {
+        await recoverConversations(localStorage,ownerId,controller.signal,checkpointCallback.current);
+      } catch { /* Local storage may be disabled. */ }
+      finally { running=false; }
     }
     void recover();
     window.addEventListener("online", recover);
-    return () => window.removeEventListener("online", recover);
+    return () => {
+      controller.abort();
+      window.removeEventListener("online",recover);
+    };
   }, [ownerId]);
 
   useEffect(() => {
