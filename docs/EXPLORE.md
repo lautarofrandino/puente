@@ -1,27 +1,40 @@
-# Explorar · Fase 3
+# Explorar · Fase 3 · Escucha prolongada
 
-## Auditoría y decisiones
+## Qué se conserva
 
-Aprender ya ofrecía captura, consentimiento, temporizador, pausa, marcas y consultas en vivo. Se conservan lib/realtime para WebRTC con OpenAI, lib/segment-capture para bloques de unos diez segundos, la cola de voz y las rutas de IA compartidas. /learn sigue abriendo /explore. Los límites actuales son 30 minutos en Realtime y 150 segundos por segmentos, sujetos a cuotas compartidas. La modalidad por segmentos tiene demora. Con auriculares se puede mantener el micrófono durante la reproducción. Sin esa opción la captura por segmentos se pausa al reproducir voz para evitar realimentación.
+/learn abre la misma pantalla que /explore. El intérprete usa WebRTC con OpenAI, la cola de voz y lib/segment-capture. Eventos agrupa por nombre y fecha. La biblioteca incluye las últimas 100 sesiones de todas las áreas. Se puede importar texto UTF-8 en TXT o Markdown de hasta 6000 caracteres y 24000 bytes. Las importaciones conservan el adaptador de Memoria y los RPC previos.
 
-Faltaban la biblioteca por evento, notas personales, recuperación e importación. Los eventos se agrupan por nombre y fecha al guardar la primera sesión. La biblioteca usa las últimas 100 sesiones de todas las áreas. TXT y Markdown se leen como texto UTF-8 hasta 6000 caracteres y 24000 bytes. PDF y archivos de audio quedan pendientes.
+## Duración, captura y consumo
 
-Con permiso se escribe un borrador de texto cada cinco segundos y al salir de la página desde que hay transcripción o traducción. Hay un borrador por usuario en localStorage, sin cifrado adicional. Evitar equipos compartidos y grabaciones en pestañas paralelas. Se recupera para revisar y guardar. El audio y los fragmentos todavía en procesamiento no se recuperan.
+Los antiguos cortes de 30 minutos y 150 segundos eran temporizadores de la aplicación. El selector permite 30, 60, 120 y 180 minutos totales. El reloj de corte sigue corriendo en pausa para limitar la conexión. La duración visible cuenta escucha activa. Al recuperar se descuenta el tiempo activo guardado.
 
-El guardado final usa lib/memory-adapter y los RPC existentes. Una segunda escritura del propietario incorpora evento, notas y marcas en notes.explore. Si falla, reintentar en la sesión antes de cerrarla y comprobar que se conservan las notas. Las escrituras no son atómicas. El resumen conserva ese campo y usa la transcripción. Las notas personales no se incluyen en la consulta a la IA. El asistente consulta hasta 120 segmentos de Explorar y recorta la evidencia extensa. Verificar las citas contra el original.
+Para sesiones largas usar origen automático, Coral a 1× y Realtime. El botón Sesión larga restaura esa configuración. lib/listening-cycle negocia una conexión de reemplazo cada 46 minutos si queda tiempo. Es una decisión local pendiente de medir con el proveedor. La nueva pista permanece desactivada hasta el relevo. Se deshabilita la anterior y se esperan los últimos textos hasta tres segundos. Si se interrumpe el transporte, pasa a captura por segmentos mientras intenta volver. Una caída puede dejar un hueco antes de detectarse o cortar voz al cambiar la salida.
 
-## Prueba en la Mac
+La cuota SQL vigente admite cinco solicitudes live y quince translate por usuario y día, compartidas con otros usos. La ruta ideal de 180 minutos utiliza cuatro solicitudes live. Los reintentos y las pruebas previas consumen margen. Un 429 detiene los reintentos automáticos de renovación. La tarifa de [Realtime Translate](https://developers.openai.com/api/docs/models/gpt-realtime-translate) es por minuto. La transcripción, la traducción por segmentos, la síntesis de voz y el análisis pueden generar otros consumos. No se contrataron servicios ni se elevaron cuotas.
 
-1. Confirmar que la configuración local apunta a desarrollo. Si el entorno de puente-global es incierto, detenerse antes de procesar contenido. No usar SQL Editor ni repetir migraciones.
-2. En Ghostty ejecutar desde la carpeta del proyecto
+Segmentos descarta silencio y procesa bloques de hasta diez segundos. Quince bloques completos de voz equivalen a unos 150 segundos si toda la cuota está disponible. El límite práctico sigue vigente. El audio pendiente se conserva en RAM, hasta siete bloques y 65 segundos de espera por solicitud. El respaldo no cubre desconexiones largas, cierre del navegador o suspensión del sistema. Usar auriculares y activar su opción para mantener la captura durante la reproducción por segmentos.
+
+## Persistencia y recuperación
+
+El permiso de micrófono y la autorización para guardar son independientes. Desde el primer texto autorizado hay copia local cada cinco segundos y al salir de página, y sincronización en Supabase al inicio, aproximadamente cada 30 segundos si cambia el contenido y al volver la red. Sin autorización progresiva, solo Guardar sesión escribe en Memoria. Revisar un borrador antiguo por sí solo no lo sube. El navegador mantiene una copia por usuario sin cifrado adicional. En equipos compartidos eliminar la copia local. La copia remota se elimina por separado desde Memoria.
+
+lib/listening-store utiliza una fila privada en puente_sessions con UUID estable y RLS del propietario. Comprueba la revisión anterior y verifica la revisión escrita si se pierde la respuesta. Ante conflicto conservar el borrador y revisar la versión remota antes de continuar. No editar desde dos pestañas. El guardado final espera las escrituras anteriores. La recuperación requiere la misma identidad, también en invitados.
+
+La cronología completa de escuchas nuevas vive en notes.explore.listening.segments. Las columnas de texto mantienen hasta 90000 caracteres por lado para compatibilidad. La cronología evita el límite anterior de dos horas de las marcas y 500 segmentos por RPC. Consumidores nuevos deben reconstruir con expandListening. La API de resumen y preguntas recibe evidencia cronológica completa, sin notas personales, hasta 1500 fragmentos y 500000 bytes de evidencia JSON. Por encima se rechaza el análisis antes de gastar cuota. Las preguntas en vivo solo usan los últimos 8000 caracteres. No hay garantía de que la IA destaque cada detalle.
+
+## Validación en la Mac
+
+Confirmar primero que Supabase y OpenAI corresponden a desarrollo. Si puente-global sigue sin clasificar, detenerse antes de enviar datos. No usar SQL Editor ni aplicar migraciones.
+
+En Ghostty ejecutar
 
 ```sh
 cd ~/Developer/puente
-npm run typecheck && npm run test:unit && npm run build && npm run check:secrets
 npm run dev
 ```
 
-3. Abrir la URL local indicada por Next con /explore en la misma Mac. Verificar también /learn. En móvil usar únicamente una Preview HTTPS conectada a desarrollo. Las solicitudes reales consumen cuota.
-4. En Eventos iniciar una charla. Probar que sin consentimiento no se inicia la captura. Con auriculares, activar borrador y voz, hablar en inglés con destino español, pausar, reanudar, destacar y escribir una nota. Registrar demora hasta subtítulo y voz, actividad en silencio, eco y pérdidas. Probar selección manual del origen para el modo por segmentos. Revisar si persiste el 502 al solicitar credenciales Realtime con origen automático y voz predeterminada. Registrar solo estado HTTP y tiempos.
-5. Recargar tras ver el borrador guardado. Revisar y guardar en Memoria. En otra charla probar Finalizar. Verificar un registro por sesión, fecha, marcas, notas, original, traducción y resumen. Preguntar algo presente y algo ausente. Verificar que otra cuenta no vea la sesión.
-6. Importar un TXT autorizado del mismo evento y comprobar la agrupación y Aprendizajes. Probar un archivo incompatible. Confirmar que se rechaza antes del envío. Repetir sin autorizar borrador y comprobar que no se ofrece recuperación. Detener Next con Control+C.
+1. Abrir la dirección Local que imprime Next con /explore. Usar contenido autorizado y auriculares. Activar guardado progresivo y comprobar que se muestran las dos confirmaciones de copia. En móvil usar únicamente Preview HTTPS de desarrollo.
+2. En una prueba breve, marcar un momento y escribir una nota. Tras ver la copia en Supabase cerrar la pestaña. Volver con la misma cuenta, revisar el borrador y continuar. Para verificar independencia de la copia local, usar otro perfil del navegador con la misma cuenta permanente y la primera pestaña cerrada. Confirmar aislamiento con otra cuenta. No borrar datos de un invitado.
+3. En otra prueba elegir 60 minutos. Usar una frase identificable antes y después del minuto 46. Registrar retraso, texto repetido, audio cortado, eco y estado del micrófono. Finalizar y comprobar que Memoria muestra un solo registro con las dos frases y la nota. Consultar la última frase al asistente.
+4. Reservar cuota para las pruebas de red y tres horas en días separados. Cortar la red diez segundos con el micrófono activo, volver y verificar los fragmentos. Para tres horas elegir 180 minutos y revisar los relevos de los minutos 46, 92 y 138 y una marca posterior a las dos horas. Anotar tiempos, cuota y fallos sin guardar credenciales ni conversaciones privadas.
+5. Detener Next en Ghostty con Control+C.

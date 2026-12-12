@@ -2,6 +2,18 @@
 
 ## Fase 3 · Explorar en validación
 
+### Continuidad de sesiones prolongadas
+
+Se agregaron cortes elegibles hasta tres horas, relevo WebRTC a los 46 minutos, respaldo temporal por segmentos, recuperación y guardado privado progresivo autorizado en Supabase. El resumen y las consultas finales usan la cronología completa dentro del presupuesto de análisis. Sin SQL nuevo, servicios adicionales ni cambios de cuota.
+
+Pasaron TypeScript, build, escaneo de secretos, espacios y 63 pruebas. Con reloj simulado se verificaron cuatro conexiones en tres horas, pausa durante relevos, desconexiones repetidas, espera sin red, cierre durante reconexión y límites de intentos. Con dobles de prueba se verificaron pérdida de confirmación, conflicto de revisiones, recuperación de 720 fragmentos y evidencia al final de la tercera hora. No equivalen a una conferencia real.
+
+Antes del cierre provisional comprobar con el usuario interfaz, AirPods, permisos, traducción, renovación real, latencia, estabilidad, costo y recuperación desde Supabase con otra sesión de la misma cuenta. Ver [protocolo](EXPLORE.md). El modo por segmentos sigue limitado por las quince solicitudes diarias compartidas. Si falla Realtime, no garantiza una conferencia completa. No avanzar con Construir hasta revisar los resultados.
+
+Para el refinamiento integral quedan medición de huecos al cambiar de pista, suspensión móvil, recuperación de audio pendiente tras cierre con consentimiento específico, sincronización incremental para reducir el tráfico de instantáneas completas, manejo visual de conflictos entre pestañas, paginación de la biblioteca, análisis por capítulos sobre 500000 bytes, importación de PDF y archivos de audio. Las aplicaciones que lean solo las columnas de texto verán hasta 90000 caracteres por lado. Usar expandListening para la cronología completa.
+
+### Primera entrega
+
 La revisión 8aaa8f1 incorpora escucha autorizada, borrador local opcional, notas, marcas, eventos, importación de texto, aprendizajes y consulta en Memoria. Ver [auditoría, límites y prueba manual](EXPLORE.md). Pasaron TypeScript, build, 55 pruebas locales, control de espacios y escaneo de secretos. El servidor local falló con EPERM al abrir el puerto. Pendientes el flujo real con Supabase y OpenAI, el diagnóstico del 502 previo, audio, latencia, duración y revisión visual móvil y escritorio. No se aplicó SQL.
 
 ## Conectar · Cierre provisional por decisión del usuario
