@@ -1,10 +1,12 @@
 # PUENTE — 11 de diciembre de 2026
 
-## Prioridad actual · Conectar, pasos 1 a 4
+## Prioridad actual · Aceptación de Conectar
 
-El usuario confirmó el PASS de PostgreSQL 17, la ejecución de la reconciliación y la entrada de dos personas mediante enlace. Reportó que el invitado figuraba como Guest y que faltaba audio traducido. No repetir SQL de escritura. CSV posterior revisado. Sigue pendiente clasificar puente-global y confirmar el destino de Preview.
+El usuario confirmó voz traducida entre dos participantes en la revisión anterior. Observó reconexiones intermitentes, pérdida del nombre y una interfaz administrativa. Se revisaron suscripciones, recuperación del feed y de la identidad, estado del micrófono, sala, invitaciones, chat y transición desde Mensajes. Se mantuvieron los motores existentes y se armonizaron los avatares de En persona. No se cambiaron migraciones, claves, producción ni AION.
 
-La rama incluye cambios de presencia, nombre por identidad, activación explícita de voz, cola durante grabación, idiomas y diagnósticos de tiempos. Pasaron 43 pruebas locales incluidas dos de renderizado y una de integración controlada. No equivalen a dos dispositivos. En este entorno DNS devolvió ENOTFOUND, Chrome terminó con 134 y PostgreSQL 17 no pudo reservar memoria compartida. Seguir [la prueba por turnos](CONNECT_REMOTE.md) antes de comunicación continua, rediseño, Mensajes, revisión presencial y Memoria. No avanzar con Explorar. No hubo despliegue, cambio de claves o acceso de escritura al proyecto alojado.
+Pasaron TypeScript, build, 48 pruebas locales, revisión de espacios y escaneo de secretos. Las pruebas controladas cubren reingreso, desmontaje, clientes independientes, deduplicación, traducción de prueba, cola y renderizado en español. Chrome y Chromium terminaron con códigos 134 y 133. PostgreSQL 17 está instalado pero el entorno impide shmget. El usuario ya confirmó el PASS de la base anterior. El DNS impidió contactar Vercel. No hay mediciones físicas de esta revisión ni Preview publicada desde este entorno.
+
+Siguiente paso en [CONNECT_REMOTE.md](CONNECT_REMOTE.md). Confirmar el entorno Preview, realizar la prueba HTTPS y registrar reconexión, entrega, audio, permisos, Memoria y diseño responsive. Si pasa, avanzar con Explorar. WebRTC entre participantes, audio original y mezcla, interpretación continua remota, paginación y notas con audio persistido quedan para una segunda etapa. No atribuir una caída a Supabase sin evidencia.
 
 ### Inventario remoto posterior a la reparación
 

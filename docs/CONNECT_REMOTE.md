@@ -6,6 +6,28 @@ A distancia ofrece turnos de voz de hasta ocho segundos. Puente transcribe el au
 
 El guardado incremental requiere la autorización de quien envía cada mensaje y la del usuario que crea su copia personal. El servidor valida pertenencia, tipo de sala y permiso en cada mensaje, reconstruye el texto original desde la base y guarda por posición. Se mantienen separadas las memorias por identidad. Al finalizar se reutiliza el generador de títulos e ideas, decisiones y tareas. La vista carga los últimos 50 mensajes y una copia incremental puede acumular hasta 100 durante una entrada a la sala. El guardado progresivo no almacena audio y requiere una conexión con Supabase.
 
+## Estabilidad y sala actual
+
+El usuario confirmó intercambio manual de voz traducida en la revisión anterior. Reportó interrupciones, avisos de Presence y pérdida del nombre. El código podía retirar y abrir un canal del mismo tema en paralelo. El SDK reutiliza ese objeto mientras siga registrado. También se borraba el nombre al recibir cualquier estado distinto de SUBSCRIBED. Sin trazas del servidor no se atribuye la causa de los cortes de red.
+
+La suscripción espera el cierre anterior por cliente y tema. El SDK conserva su heartbeat, la renovación automática de tokens y la reconexión del socket. La app repone canales sin recuperar a intervalos de 4, 8, 16 y 30 segundos, consulta mensajes al volver a primer plano y al renovar sesión, y conserva una consulta periódica de respaldo. Las actualizaciones de presencia se agrupan en 100 ms. En un corte se conserva el último nombre sin actividad acústica. Tras 20 s se indica desconexión y se siguen intentando recuperar los canales. Una ausencia de red informada por el navegador se indica de inmediato. Ajustes → Diagnóstico de audio muestra el último tiempo local de recuperación del transporte. No mide una ausencia del interlocutor.
+
+El historial activo mezcla mensajes persistidos y eventos por ID. Se muestran los 50 más recientes. No hay recuperación paginada de intervalos mayores ni garantía de entrega exactamente una vez. Si falta la confirmación de escritura, revisar el historial antes de reenviar. Un borrador de texto queda en el dispositivo mientras siga abierta la sala. Si falla el envío de voz, se recupera la transcripción en el compositor vacío. Nunca se reenvía audio automáticamente al reconectar.
+
+Invitar agrupa el enlace, código, vencimiento, acciones del dispositivo y revocación. Chat abre el historial sin cerrar la captura. Conversar por voz en Mensajes cambia la vista de la sesión existente. No llama ni hace sonar el dispositivo del otro usuario. Los turnos siguen siendo de hasta ocho segundos. En persona conserva los modos anteriores. Las notas de voz comparten la transcripción, sin almacenar la grabación original.
+
+## Preview y aceptación antes de Explorar
+
+En Vercel comprobar que el proyecto vinculado es PUENTE y que Preview usa Supabase de pruebas autorizado. Si apunta a producción o no se puede determinar, detenerse. No copiar secretos. En Ghostty desde la rama connection/development ejecutar:
+
+```sh
+cd ~/Developer/puente
+npm run typecheck && npm run test:unit && npm run check:secrets && npm run build
+vercel deploy --environment preview
+```
+
+Usar la URL HTTPS de Preview con /connect en dos dispositivos autorizados. No desactivar la protección del despliegue. Seguir la prueba por turnos de abajo. Además, comprobar con ventanas de 390 y 1440 px que el enlace solo aparece en el modal, que el último turno queda legible, y que al cambiar de chat a ajustes se mantiene el micrófono. Probar con auriculares. Cortar la red de B durante 10 s y después 30 s, enviar desde A dos textos numerados, volver a conectar B y comprobar orden, identidad, ausencia de duplicados y ausencia de actividad antigua. Repetir con pestaña oculta. Anotar ambos resultados, tiempos y navegador. Probar una sesión de 20 minutos con pocos turnos para no agotar la cuota. Comprobar salida, revocación y Memoria. No confundir el tiempo de la sala con minutos de conversación efectiva.
+
 ## Inventario remoto revisado
 
 El usuario confirmó PostgreSQL 17 (fresh + partial + replay), ejecución de la reconciliación, creación de sala, enlace e ingreso. El CSV posterior coincide con los objetos esperados. Ver docs/STATUS.md. No repetir migraciones. Confirmar el entorno de desarrollo antes de probar escrituras. La presencia efectiva y la reproducción requieren dos sesiones independientes.
