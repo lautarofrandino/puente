@@ -93,6 +93,7 @@ test("controlled summary request preserves event metadata, excludes private note
   const {POST} = loadModule("../app/api/puente/route.ts",{
     "@supabase/supabase-js":{createClient:()=>db}, "../../../lib/room-translation-cache":{},
     "../../../lib/communication-provider":{CommunicationProvider:Provider},
+    "../../../lib/evidence":createRequire(import.meta.url)("../lib/evidence.ts"), "../../../lib/explore":createRequire(import.meta.url)("../lib/explore.ts"),
     "../../../lib/languages":createRequire(import.meta.url)("../lib/languages.ts")
   },{NEXT_PUBLIC_SUPABASE_URL:"fixture",NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:"fixture",OPENAI_API_KEY:"fixture"});
   for(let i=0;i<2;i++){
@@ -164,6 +165,7 @@ test("analysis includes the final intervention beyond two hours and 90k characte
   const {POST}=loadModule("../app/api/puente/route.ts",{
     "@supabase/supabase-js":{createClient:()=>db},"../../../lib/room-translation-cache":{},
     "../../../lib/communication-provider":{CommunicationProvider:Provider},
+    "../../../lib/evidence":createRequire(import.meta.url)("../lib/evidence.ts"), "../../../lib/explore":createRequire(import.meta.url)("../lib/explore.ts"),
     "../../../lib/languages":createRequire(import.meta.url)("../lib/languages.ts")
   },{NEXT_PUBLIC_SUPABASE_URL:"fixture",NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:"fixture",OPENAI_API_KEY:"fixture"});
   const call=operation=>POST(new Request("https://example.invalid",{method:"POST",headers:{authorization:"Bearer fixture"},
@@ -175,4 +177,40 @@ test("analysis includes the final intervention beyond two hours and 90k characte
   track[0].source="x".repeat(500001);
   assert.equal((await call("ask")).status,413);
   assert.equal(spent,2);
+});
+
+test("event and library answers use owned, finalized Explore evidence and real source indexes",async()=>{
+  const session={id,language:"es",owner_id:"self",created_at:"2026-12-11",kind:"event",source:"first",translation:"",
+    notes:{title:"First",explore:{event,personal:"PRIVATE"}}};
+  const rows=[session,{...session,id:"b",source:"second"},{...session,id:"c",source:"other",notes:{title:"Other",explore:{event:{name:"other",date:""}}}},
+    {...session,id:"d",source:"FOREIGN",owner_id:"different"},
+    {...session,id:"e",source:"DRAFT",notes:{explore:{event,listening:{pending:true}}}},
+    {...session,id:"f",source:"TEAM",kind:"team"}];
+  const db={auth:{getUser:async()=>({data:{user:{id:"self"}}})},rpc:async()=>({data:true}),
+    from(){const filters={};return {select(){return this;},eq(k,v){filters[k]=v;return this;},order(){return this;},
+      maybeSingle:async()=>({data:session}),range:async()=>{
+        assert.deepEqual(filters,{owner_id:"self",kind:"event"});
+        return {data:rows};
+      }};}};
+  const prompts=[];
+  class Provider {async text(_,input){prompts.push(input.evidence.map(x=>x.text));return JSON.stringify({answer:"Con fuentes",indexes:[1,1,99]});}}
+  const {POST}=loadModule("../app/api/puente/route.ts",{
+    "@supabase/supabase-js":{createClient:()=>db},"../../../lib/room-translation-cache":{},
+    "../../../lib/communication-provider":{CommunicationProvider:Provider},
+    "../../../lib/evidence":createRequire(import.meta.url)("../lib/evidence.ts"),
+    "../../../lib/explore":createRequire(import.meta.url)("../lib/explore.ts"),
+    "../../../lib/languages":createRequire(import.meta.url)("../lib/languages.ts")
+  },{NEXT_PUBLIC_SUPABASE_URL:"fixture",NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:"fixture",OPENAI_API_KEY:"fixture"});
+  for(const scope of ["event","library","live"]){
+    const body=scope==="live"?{operation:"ask_live",language:"es",question:"Qué",fragments:[
+      {text:"uno",position:2,startMs:45000},{text:"dos",position:3,startMs:60000}
+    ]}:{operation:"ask",scope,id,question:"Qué"};
+    const res=await POST(new Request("https://example.invalid",{method:"POST",headers:{authorization:"Bearer fixture"},body:JSON.stringify(body)}));
+    assert.equal(res.status,200);
+    const data=await res.json();
+    assert.equal(data.citations.length,1);
+    assert.equal(data.citations[0].sessionId,scope==="live"?"live":"b");
+    if(scope==="live") assert.equal(data.citations[0].startMs,60000);
+  }
+  assert.deepEqual(prompts,[["first","second"],["first","second","other"],["uno","dos"]]);
 });

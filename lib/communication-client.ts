@@ -77,7 +77,7 @@ export async function retryAudioRequest<T>(attempt: () => Promise<T>, signal: Ab
 
 export async function audioSegment(audio: Blob, language: Language, token: TokenProvider, signal: AbortSignal,
   purpose: "transcribe" | "translate" = "translate", sourceLanguage?: Language,
-  conversation?: { languages: [Language, Language]; targets: [Language, Language]; speaker?: 0 | 1 }, onRetry?: () => void) {
+  conversation?: { languages: [Language, Language]; targets: [Language, Language]; speaker?: 0 | 1 }, onRetry?: () => void, context?: string) {
   const started = performance.now();
   const form = new FormData();
   form.set("audio", audio, "segment.wav");
@@ -90,6 +90,7 @@ export async function audioSegment(audio: Blob, language: Language, token: Token
     form.set("secondTarget", conversation.targets[1]);
     if (conversation.speaker !== undefined) form.set("speaker", String(conversation.speaker));
   }
+  if (context) form.set("context",context.slice(-400));
   if (sourceLanguage) form.set("sourceLanguage", sourceLanguage);
   const response = await retryAudioRequest(() => communicationRequest("/audio", form, token, signal), signal, 350, onRetry);
   const result = await response.json() as { source: string; translation: string; sourceLanguage?: string | null; speaker?: 0 | 1 | null };

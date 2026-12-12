@@ -485,3 +485,61 @@ hr { width: 100%; margin: .2rem 0; border: 0; border-top: 1px solid var(--line);
   .explore-session .explore-controls button { flex:1; }
   .explore-heading h2 { font-size:1.05rem; }
 }
+
+/* Geist Latin distributed with the pinned Next installation. */
+@font-face {
+  font-family:"Puente Geist";
+  src:url("../node_modules/next/dist/next-devtools/server/font/geist-latin.woff2") format("woff2");
+  font-weight:100 900;
+  font-style:normal;
+  font-display:swap;
+}
+/* Explore listening surface */
+.explore-home,.explore-session { font-family: "Puente Geist", Geist, -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+.explore-session .explore-heading time { color:#b8caff; font-variant-numeric:tabular-nums; }
+.listening-hero { display:grid; place-items:center; text-align:center; gap:.55rem; padding:1rem 0; }
+.listening-hero h2 { font-size:clamp(1.7rem,4vw,2.45rem); letter-spacing:-.045em; }
+.listening-hero p,.listen-setup small,.listen-state { color:#b1bacd; }
+.signal-orb {
+  display:grid; position:relative; place-items:center; width:5.5rem; aspect-ratio:1; margin:1.3rem auto 1.6rem;
+  color:#c4d6ff; border:1px solid #627ba6; border-radius:50%;
+  background:radial-gradient(ellipse at 44% 25%,#2d426a,#101827 73%);
+  box-shadow:0 0 0 10px #91a9e80a,0 0 68px #658ed932;
+}
+.signal-orb::before,.signal-orb::after {
+  content:""; position:absolute; border-radius:50%; inset:-.65rem; border:1px solid #88acfa5c;
+  opacity:calc(.45 + var(--mic-level,0)); transform:scale(calc(1 + var(--mic-level,0) * .45));
+  transition:transform 100ms linear,opacity 120ms linear;
+}
+.signal-orb::after { inset:-1.25rem; border-color:#88acfa38; transform:scale(calc(1 + var(--mic-level,0) * .68)); }
+.listen-setup { width:min(100%,35rem); margin-inline:auto; }
+.listen-setup select { width:100%; }
+.listen-setup details,.listen-metrics,.explore-captions details { padding:.75rem .15rem; border-block:1px solid var(--line); }
+.listen-setup details[open] > summary { margin-bottom:1rem; }
+.listen-setup .listen-start { background:#bdd2ff; color:#09101e; border-radius:50px; padding:1rem; font-size:1.04rem; }
+.explore-session[data-active="true"] .listening-hero { order:-5; display:flex; gap:1.6rem; padding:.25rem 1rem; text-align:left; }
+.explore-session[data-active="true"] .signal-orb { width:3rem; margin:1rem .6rem; }
+.explore-session[data-active="true"] .signal-orb svg { width:24px; }
+.explore-session[data-active="true"] .listen-state { order:-5; display:flex; gap:.5rem 1rem; flex-wrap:wrap; justify-content:center; }
+.listen-state strong { color:#f2d297; }
+.explore-session .explore-captions > div:first-child { background:linear-gradient(155deg,#111a2c,#090b10); padding:clamp(1rem,3.5vw,2rem); }
+.explore-session .explore-captions > div:first-child p { font-size:clamp(1.45rem,3.8vw,2.3rem); line-height:1.42; overflow-y:auto; text-wrap:pretty; }
+.explore-captions details p { margin-top:.7rem; overflow:auto; max-height:15rem; white-space:pre-wrap; }
+.explore-controls { justify-content:center; }
+.explore-controls .end-listening { color:#ffbdbb; border-color:#703b44; background:#32191f; }
+.explore-controls [role=status] { flex-basis:100%; text-align:center; }
+.listen-metrics { order:5; font-variant-numeric:tabular-nums; }
+@media(max-width:590px) {
+  .explore-session .explore-controls { display:grid; grid-template-columns:1fr 1fr; gap:.45rem; }
+  .explore-controls [role=status],.explore-controls .end-listening { grid-column:1/-1; }
+  .explore-session .explore-controls button { min-height:44px; padding:.55rem .4rem; }
+  .listen-setup .explore-pair { grid-template-columns:1fr 1fr; gap:.5rem; }
+  .listen-setup .explore-pair label { min-width:0; }
+}
+@media(prefers-reduced-motion:reduce){.signal-orb::before,.signal-orb::after{transition:none}}
+
+.evidence-list > div { padding:.8rem 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.evidence-list strong { color:#bbd0ff; }
+.listen-state small { color:#c1c8d7; }
+.explore-session .listen-setup input[type=checkbox] { flex-shrink:0; }
+.explore-session .listen-setup button:focus-visible,.explore-controls button:focus-visible {outline:2px solid #bfdaff;outline-offset:3px;}

@@ -1,4 +1,4 @@
-import { monitorOriginal, openMicrophone } from "./audio-capture";
+import { openMicrophone } from "./audio-capture";
 import { realtimeTranscriptEvents } from "./realtime-events";
 
 export class RealtimeConnectionError extends Error {
@@ -16,7 +16,7 @@ export async function listen(
   update: (side: "source" | "translation", delta: string, elapsedMs?: number) => void,
   disconnected: () => void,
   signal: AbortSignal,
-  options?: { standby?: boolean; inputStream?: MediaStream; context?: AudioContext; level: (level: number) => void; outputBlocked: () => void; firstAudio?: () => void; audioActivity?: (audible: boolean) => void; monitor?: boolean; deviceId?: string },
+  options?: { standby?: boolean; inputStream?: MediaStream; context?: AudioContext; level: (level: number) => void; outputBlocked: () => void; firstAudio?: () => void; audioActivity?: (audible: boolean) => void; deviceId?: string },
 ) {
   const peer = new RTCPeerConnection();
   let channel: RTCDataChannel;
@@ -47,7 +47,6 @@ export async function listen(
   let remoteSource: MediaStreamAudioSourceNode | undefined;
   let remoteMeter: ReturnType<typeof setInterval> | undefined;
   let firstAudioSeen = false;
-  let stopMonitor: (() => void) | undefined;
   let disconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
   function close() {
@@ -60,8 +59,6 @@ export async function listen(
     remoteSource?.disconnect();
     if (disconnectTimer) clearTimeout(disconnectTimer);
     channel.onclose = null;
-    stopMonitor?.();
-    stopMonitor = undefined;
     source?.disconnect();
     analyser?.disconnect();
     options?.level(0);
@@ -80,7 +77,6 @@ export async function listen(
       input.fftSize = 256;
       const meterData = new Float32Array(input.fftSize);
       source.connect(input);
-      if (activated && options.monitor) stopMonitor = monitorOriginal(source, options.context);
       meter = setInterval(() => {
         input.getFloatTimeDomainData(meterData);
         let sum = 0;
@@ -103,7 +99,7 @@ export async function listen(
         let audible = false;
         let lastSignal = 0;
         remoteMeter = setInterval(() => {
-          if (audio.muted || audio.paused || !audio.volume) {
+          if (!activated || audio.srcObject !== received || audio.muted || audio.paused || !audio.volume) {
             if (audible) { audible = false; options.audioActivity?.(false); }
             return;
           }
@@ -189,7 +185,6 @@ export async function listen(
       stop: async () => { await stop(); },
       drain: stop,
       activate: (paused: boolean) => {
-        if (!activated && options?.monitor && source && options.context) stopMonitor = monitorOriginal(source,options.context);
         activated = true;
         stream.getAudioTracks().forEach(track=>{track.enabled=!paused;});
         attach();

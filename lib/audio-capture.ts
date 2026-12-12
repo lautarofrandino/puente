@@ -9,22 +9,3 @@ export function openMicrophone(signal: AbortSignal, deviceId?: string) {
     }, reject).finally(() => signal.removeEventListener("abort", cancel));
   });
 }
-
-let currentMonitor: GainNode | undefined;
-
-export function monitorOriginal(source: MediaStreamAudioSourceNode, context: AudioContext) {
-  const monitor = context.createGain();
-  monitor.gain.value = 0;
-  source.connect(monitor);
-  monitor.connect(context.destination);
-  currentMonitor = monitor;
-  return () => {
-    source.disconnect(monitor);
-    monitor.disconnect();
-    if (currentMonitor === monitor) currentMonitor = undefined;
-  };
-}
-
-export function setOriginalVolume(value: number) {
-  if (currentMonitor) currentMonitor.gain.value = Math.max(0, Math.min(1, value)) * 0.25;
-}

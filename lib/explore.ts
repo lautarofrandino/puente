@@ -12,7 +12,7 @@ export type ExploreDraft = {
   revision?: string;
   id: string; language: Language; event: EventInfo; personal: string; moments: number[];
   source: string; translation: string; elapsed: number;
-  segments: { start_ms: number; source: string; translation: string }[];
+  segments: { start_ms: number; sourceLanguage?: string; source: string; translation: string }[];
 };
 
 export const emptyEvent: EventInfo = { name: "", date: "" };

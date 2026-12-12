@@ -189,9 +189,8 @@ export default function SettingsExperience({ value, change, t, account, section,
             : voiceStatus === "loading" ? t("Preparing voice…", "Preparando voz…") : voiceStatus === "playing"
               ? t("Playing preview…", "Reproduciendo prueba…") : t("Preview finished.", "Prueba finalizada.")}</p>}
           <label>{t("Translated voice volume", "Volumen de voz traducida")} · {Math.round(value.translatedVolume * 100)}%<input type="range" min="0" max="1" step=".05" value={value.translatedVolume} onChange={(event) => change({ translatedVolume: +event.target.value })} /></label>
-          <label>{t("Original monitor volume · headphones only", "Volumen de monitoreo original · solo auriculares")} · {Math.round(value.originalVolume * 100)}%<input type="range" min="0" max="1" step=".05" value={value.originalVolume} onChange={(event) => change({ originalVolume: +event.target.value })} /></label>
           <label>{t("Synthesized speech speed", "Velocidad de voz sintetizada")} · {value.rate.toFixed(1)}×<input type="range" min=".7" max="1.4" step=".1" value={value.rate} onChange={(event) => change({ rate: +event.target.value })} /></label>
-          <label className="check"><input type="checkbox" checked={value.autoplay} onChange={(event) => change({ autoplay: event.target.checked })} />{t("Play translations automatically", "Reproducir traducciones automáticamente")}</label>
+          <label className="check"><input type="checkbox" checked={value.autoplay} onChange={(event) => change({ autoplay: event.target.checked })} />{t("Play translations automatically in Connect", "Reproducir traducciones automáticamente en Conectar")}</label>
           <hr />
           <label>{t("Microphone", "Micrófono")}<select disabled={mic !== "idle"} value={value.microphoneId} onChange={(event) => change({ microphoneId: event.target.value })}>
             <option value="">{t("System default", "Predeterminado del sistema")}</option>
@@ -222,7 +221,7 @@ export default function SettingsExperience({ value, change, t, account, section,
         {section === "privacy" && <>
           <h2>{t("Privacy and memory", "Privacidad y memoria")}</h2>
           <label className="check"><input type="checkbox" checked={value.saveAfterStop} onChange={(event) => change({ saveAfterStop: event.target.checked })} />
-            {t("Save interpreter text when I choose Stop and save", "Guardar el texto del intérprete cuando elija Detener y guardar")}</label>
+            {t("Finalize authorized listening drafts in Memory on finish", "Finalizar en Memoria los borradores autorizados al terminar la escucha")}</label>
           <p className="muted">{t("Recording consent is requested each time. Puente stores authorized text and notes. Voice recordings are not stored here.", "Se solicita consentimiento para cada grabación. Puente guarda texto y notas autorizados. Las grabaciones de voz no se almacenan aquí.")}</p>
           <p className="muted">{t("Invited members can read shared room content. Personal exports and deletion apply only to your own memory.", "Las personas invitadas pueden leer el contenido compartido de sus salas. La exportación y eliminación personales se aplican a tu propia memoria.")}</p>
           <div className="actions">{exportData && <button disabled={busy} onClick={() => void run(exportData, t("Export ready.", "Exportación lista."))}>{t("Export personal memory", "Exportar memoria personal")}</button>}

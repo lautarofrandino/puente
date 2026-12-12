@@ -1,4 +1,4 @@
-import { monitorOriginal, openMicrophone } from "./audio-capture";
+import { openMicrophone } from "./audio-capture";
 import { PhraseBoundary } from "./phrase-boundary";
 import { VoiceActivity } from "./voice-activity";
 
@@ -31,14 +31,13 @@ export async function recordSegments(
   upload: (audio: Blob, startMs: number, audioDurationMs: number) => Promise<void>,
   onError: (error: unknown) => void,
   signal: AbortSignal,
-  options?: { inputStream?: MediaStream; maxPending?: number; context?: AudioContext; level: (level: number) => void; skipSilence?: boolean; monitor?: boolean; deviceId?: string; phrases?: boolean },
+  options?: { adaptive?: boolean; inputStream?: MediaStream; maxPending?: number; context?: AudioContext; level: (level: number) => void; skipSilence?: boolean; deviceId?: string; phrases?: boolean },
 ) {
   const context = options?.context ?? new AudioContext({ sampleRate: 16_000 });
   let stream: MediaStream | undefined;
   let processor: ScriptProcessorNode | undefined;
   let input: MediaStreamAudioSourceNode | undefined;
   let output: GainNode | undefined;
-  let stopMonitor: (() => void) | undefined;
   let closed = false;
   let failed = false;
   let paused = false;
@@ -54,6 +53,7 @@ export async function recordSegments(
   const samples = new Int16Array(sampleRate * secondsPerSegment);
   let length = 0;
   let position = 0;
+  let quietSamples = 0;
   let lastMeter = 0;
 
   function close() {
@@ -65,7 +65,6 @@ export async function recordSegments(
       processor.onaudioprocess = null;
       processor.disconnect();
     }
-    stopMonitor?.();
     input?.disconnect();
     output?.disconnect();
     stream?.getTracks().forEach((track) => track.stop());
@@ -97,6 +96,7 @@ export async function recordSegments(
     if (!length || failed || signal.aborted) return;
     const start = Math.round(position * 1000 / sampleRate);
     const count = length;
+    quietSamples = 0;
     position += count;
     length = 0;
     const voiced = activity.take();
@@ -168,6 +168,10 @@ export async function recordSegments(
         if (boundary === "discard") { phrase.reset(); activity.take(); length = 0; }
         return;
       }
+      if (options?.adaptive) {
+        quietSamples = level < .045 ? quietSamples + frame.length : 0;
+        if (length >= sampleRate * 3 && quietSamples >= sampleRate * .45) flush();
+      }
       for (const sample of frame) {
         if (closed) break;
         const safeSample = Math.max(-1, Math.min(1, sample));
@@ -176,7 +180,6 @@ export async function recordSegments(
       }
     };
     const source = input = context.createMediaStreamSource(stream);
-    if (options?.monitor) stopMonitor = monitorOriginal(source, context);
     const silent = output = context.createGain();
     silent.gain.value = 0;
     source.connect(processor);
