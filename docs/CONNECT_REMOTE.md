@@ -6,47 +6,27 @@ A distancia ofrece turnos de voz de hasta ocho segundos. Puente transcribe el au
 
 El guardado incremental requiere la autorización de quien envía cada mensaje y la del usuario que crea su copia personal. El servidor valida pertenencia, tipo de sala y permiso en cada mensaje, reconstruye el texto original desde la base y guarda por posición. Se mantienen separadas las memorias por identidad. Al finalizar se reutiliza el generador de títulos e ideas, decisiones y tareas. La vista carga los últimos 50 mensajes y una copia incremental puede acumular hasta 100 durante una entrada a la sala. El guardado progresivo no almacena audio y requiere una conexión con Supabase.
 
-## Supabase staging
+## Comprobación remota pendiente
 
-El proyecto configurado en `.env.local` en esta sesión es `cdigkcliodsyhksuyjct`. Antes de aplicar SQL, comprobá que el proyecto abierto es el staging autorizado. La consulta que fallaba lee `puente_rooms` por `kind` y selecciona `expires_at`. La primera columna depende de 20261211060000 y la segunda de 20261211150000. El error histórico no guardó el SQLSTATE. La nueva interfaz informa el código de origen cuando está disponible. Una sonda de solo lectura desde esta sesión falló por DNS y no permitió identificar qué migraciones faltan en staging.
+El usuario confirmó PostgreSQL 17 (fresh + partial + replay), ejecución de la reconciliación, creación de sala, enlace e ingreso. Falta cotejar el inventario posterior. No repetir migraciones. En Ghostty, desde ~/Developer/puente, ejecutar `pbcopy < supabase/tests/puente_remote_schema_diagnostic.sql`. En el mismo proyecto de Supabase abrir SQL Editor → New query, pegar y ejecutar sólo ese diagnóstico de catálogo. Exportar CSV y detenerse. Revisar especialmente presencia privada, publicación de mensajes, permisos de columnas, cuotas y firmas de RPC. Confirmar si el destino es desarrollo o producción antes de nuevas escrituras.
 
-Desde Ghostty ejecutá **una línea por vez**, pegá su contenido en **SQL Editor → New query** del proyecto de pruebas y ejecutá. Empezá por el diagnóstico, que solo lee el catálogo. Usá el resto en este orden únicamente para los objetos faltantes. Aplicar una definición antigua de una función puede reemplazar una versión posterior, así que completá la cadena cuando debas reponer una dependencia.
+## Diagnóstico por turnos
 
-```zsh
-cd /Users/lautarofrandino/Developer/puente
+La voz automática estaba desactivada por defecto. Se podía entrar sin desbloquear AudioContext. El código eliminaba el ID pendiente antes de comprobar si el receptor grababa. El nuevo flujo habilita audio por gesto al aceptar la opción, separa traducción de reproducción y retiene las traducciones durante captura. Interrumpir una reproducción ya iniciada para hablar sigue deteniendo la cola activa. Escuchar permite repetir el mensaje. El historial inicial no se reproduce automáticamente.
 
-pbcopy < supabase/tests/puente_remote_schema_diagnostic.sql
+Los dos participantes eligen nombre e idioma de recepción. El nombre se guarda localmente por identidad, con el perfil como valor inicial. Presence publica el ID, el nombre, el idioma de entrada seleccionado o auto, el de recepción y el micrófono. Una energía de entrada por encima del umbral indica actividad acústica, no identifica al hablante. Si el canal privado falla, usar Reconectar. Un nombre de mensaje sólo suple un nombre vacío para el mismo remitente presente. Los metadatos de presencia no conceden acceso.
 
-pbcopy < supabase/migrations/20261211030000_puente.sql
-pbcopy < supabase/migrations/20261211040000_build.sql
-pbcopy < supabase/migrations/20261211050000_segments.sql
-pbcopy < supabase/migrations/20261211060000_connect.sql
-pbcopy < supabase/migrations/20261211070000_room_ideas.sql
-pbcopy < supabase/migrations/20261211080000_ai_burst_limits.sql
-pbcopy < supabase/migrations/20261211090000_voice_channels.sql
-pbcopy < supabase/migrations/20261211100000_connection_identity_invites.sql
-pbcopy < supabase/migrations/20261211110000_connection_memory_moments.sql
-pbcopy < supabase/migrations/20261211120000_puente_shared_memory.sql
-pbcopy < supabase/migrations/20261211140000_puente_connection_consent.sql
-pbcopy < supabase/migrations/20261211150000_puente_guest_connections.sql
-pbcopy < supabase/migrations/20261211160000_puente_conversation_audio_quota.sql
-pbcopy < supabase/migrations/20261211170000_puente_voice_diagnostics.sql
-pbcopy < supabase/migrations/20261211180000_puente_conversation_checkpoints.sql
-pbcopy < supabase/migrations/20261211190000_puente_remote_checkpoints.sql
-```
+1. Usar una Preview HTTPS de esta revisión con variables de desarrollo verificadas. No usar una URL local fuera de la Mac. Abrir un navegador en cada dispositivo con identidades distintas. Usar frases de prueba y auriculares.
+2. A crea sala, elige Lautaro, español y voz automática. B abre el enlace como invitado, elige Alex, inglés y voz automática. Verificar ambos nombres, cambiar uno y verificar el cambio remoto. Comprobar que no hay actividad sin señal.
+3. A habla durante 3 segundos y toca Traducir y enviar. Comprobar texto propio, guardado y entrega. En B comprobar subtítulo en inglés, original, voz automática y repetición con Escuchar. Invertir los papeles. Si sólo funciona Escuchar, revisar bloqueo del navegador, salida y volumen. Si no hay original revisar el envío, permisos y sincronización. Si hay original sin traducción revisar la solicitud y la cuota.
+4. Abrir Ajustes → Diagnóstico de audio. Anotar por dirección tiempos de captura, transcripción, guardado, traducción, descarga y arranque. Son mediciones locales por etapa. Medir aparte el intervalo entre fin de voz y primer sonido con un cronómetro. No compartir contenido privado, tokens ni enlaces.
+5. Probar traducción entrante mientras el receptor graba, cambio de idioma, subtítulos, chat, corte de red y regreso. Verificar ausencia de duplicados. Probar la revocación con una invitación nueva antes del ingreso. Revocar un enlace no expulsa miembros. Verificar que un tercero no accede.
+6. Enviar un turno con permiso de Memoria y otro sin él. Autorizar copia personal, finalizar, abrir Memoria y comprobar que el segundo está ausente y el otro participante no accede a la copia. Repetir con roles invertidos. Registrar incidencias, duración, límites y consumo. No elevar cuotas para validar.
 
-El SQL de 1500 utiliza `pg_cron` para limpiar salas vencidas. Si falla al habilitar la extensión, la transacción puede revertir también la columna `expires_at` y las funciones de invitados. En un staging preexistente con invitados y voz confirmados, las migraciones nuevas para Memoria remota son 1800 si todavía falta, y 1900. Repetí el diagnóstico y revisá que RLS esté habilitado y que las RPC estén concedidas a `authenticated`. Una identidad de Anonymous Auth posee ese rol después de iniciar sesión. El acceso público `anon` permanece revocado.
+## Evaluación de transporte
 
-## Transporte y pruebas con dos dispositivos
+Para dos personas se propone WebRTC directo con señalización autenticada privada, ICE y TURN cuando sea necesario. Validar primero conectividad, costes de retransmisión, exposición de direcciones y consentimiento para compartir audio original. LiveKit facilitaría el enrutamiento y operación de salas con más participantes, con infraestructura o servicio adicional. No se contrató ni instaló.
 
-Supabase Realtime autentica presencia y distribuye mensajes. El transporte media entre dispositivos necesita una capa WebRTC independiente. Para P2P se necesita señalización privada y TURN probado en redes distintas. LiveKit es una opción de SFU para extender posteriormente a más participantes y repartir pistas por hablante. Cada pista se puede conectar al intérprete compartido hacia el idioma del receptor. Hace falta aprovisionar un entorno de pruebas con tokens emitidos por membresía, TURN y validación de audio. La UI remota conserva turnos de voz explícitos. [Supabase Realtime Authorization](https://supabase.com/docs/guides/realtime/authorization) · [LiveKit SFU](https://docs.livekit.io/reference/internals/livekit-sfu/) · [LiveKit TURN y puertos](https://docs.livekit.io/transport/self-hosting/ports-firewall/)
+El WebRTC actual en lib/realtime.ts conecta con el proveedor de IA. No conecta a los participantes. La propuesta para interpretación es procesar una pista consentida por dirección, con transcripción incremental y traducción por receptor. Comparar la latencia del proveedor Realtime y una cadena de transcripción, traducción y síntesis por segmentos. Esta última reutiliza el motor pero acumula latencia. Validar el 502 de credenciales antes de elegir proveedor. No transmitir audio por Postgres Changes.
 
-1. En staging, ejecutar `puente_guest_connections.sql` y `puente_remote_checkpoints.sql` con usuarios de prueba. Los scripts revierten sus escrituras.
-2. Abrir A distancia desde dos dispositivos con sesiones invitadas distintas y una URL HTTPS accesible. Crear desde uno, copiar el enlace, abrir desde el otro. Probar un tercer perfil, revocación antes de entrar y que ningún perfil vea una conversación ajena.
-3. Elegir español e inglés respectivamente. Activar voz automática, hablar por turnos y confirmar audio audible en ambos sentidos. Probar desactivar subtítulos, abrir chat, escribir y mandar una nota de voz. Cancelar una captura, volver a iniciar y comprobar que Finalizar libera el micrófono. Cortar una conexión y comprobar que Presence se restablece.
-4. Autorizar mensajes propios desde cada dispositivo y habilitar la copia personal. Verificar que llegan en Memoria antes de finalizar, que el resumen se genera al guardar y que los mensajes sin permiso no aparecen en la copia. Verificar aislamiento entre Memorias.
-5. Para medir tiempos, habilitar `NEXT_PUBLIC_PUENTE_AUDIO_DIAGNOSTICS=1` al correr en desarrollo. Registrar las métricas de transcripción, traducción y síntesis y compararlas con los contadores de IA y Realtime del proyecto de pruebas. Capturar la sala y el chat en escritorio y móvil.
-
-## Resultados de esta sesión
-
-Pasaron TypeScript, build, 31 unitarias y escaneo de secretos. En renderizado estático verifiqué la entrada y los controles en español y un estado de espera sin actividad inventada. La sonda de Supabase falló por DNS, el acceso a localhost devolvió código 000 y Chrome headless terminó con código 134 en escritorio y móvil. Quedan pendientes la identificación del SQL faltante en staging, las pruebas SQL en vivo, la verificación con dos dispositivos, el audio audible, las mediciones y las capturas. Las migraciones no fueron aplicadas y no se realizó ningún despliegue.
+Antes de habilitar el modo continuo probar cancelación de eco, interrupciones y habla solapada, recuperación ICE, pérdida de paquetes, secuencias para evitar duplicados, mezcla independiente de original y traducción y subtítulos sin reproducción. Conservar el modo por turnos. No iniciar esta implementación hasta confirmar ambos sentidos por turnos.

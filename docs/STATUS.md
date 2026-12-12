@@ -1,5 +1,11 @@
 # PUENTE — 11 de diciembre de 2026
 
+## Prioridad actual · Conectar, pasos 1 a 4
+
+El usuario confirmó el PASS de PostgreSQL 17, la ejecución de la reconciliación y la entrada de dos personas mediante enlace. Reportó que el invitado figuraba como Guest y que faltaba audio traducido. No repetir SQL de escritura. Pendientes el CSV posterior y la clasificación de puente-global.
+
+La rama incluye cambios de presencia, nombre por identidad, activación explícita de voz, cola durante grabación, idiomas y diagnósticos de tiempos. Pasaron 42 pruebas locales incluidas dos de renderizado y una de integración controlada. No equivalen a dos dispositivos. En este entorno DNS devolvió ENOTFOUND, Chrome terminó con 134 y PostgreSQL 17 no pudo reservar memoria compartida. Seguir [la prueba por turnos](CONNECT_REMOTE.md) antes de comunicación continua, rediseño, Mensajes, revisión presencial y Memoria. No avanzar con Explorar. No hubo despliegue, cambio de claves o acceso de escritura al proyecto alojado.
+
 ## Fase 0 · Recuperación
 
 Al inicio, connection/development (c8a7eaa) incluía main (b3b1bad) y cinco commits adicionales. Las referencias locales de origin coincidían. GitHub no respondió por DNS. review/puente-orbital quedó intacta. Sin stashes. El commit 8bdb52d conserva 76 archivos de la candidata y el diagnóstico previo. El archivo vacío En sigue preparado fuera de los commits. Los dos registros de Cursor disponibles sólo contienen errores de límite. La evidencia recuperable está en Git, los archivos y docs. No se cambió el diseño, AION ni las claves.
@@ -11,7 +17,7 @@ Al inicio, connection/development (c8a7eaa) incluía main (b3b1bad) y cinco comm
 | Construir | Salas, miembros, invitaciones, traducción, tareas, ideas, decisiones y memoria compartida | Probar RLS y sincronización con dos cuentas. Falta verificar asignaciones y audio de equipo. |
 | Memoria | Sesiones, segmentos, consultas, exportación, guardado incremental y registros de equipo | Probar persistencia, recuperación, aislamiento y eliminación. Revisar trazabilidad y relaciones entre fuentes. |
 
-## Fase 1 · En curso
+## Fase 1 · Evidencia anterior al reporte del usuario
 
 Último inventario informado por el fundador: rooms.kind y rooms.expires_at presentes, room_tasks.kind ausente. No verificado de nuevo. La migración 070000 agrega la columna y el permiso de inserción. 110000 depende de ella para is_decision. Confirmar los entornos antes de intervenir. No hay staging confirmado.
 
