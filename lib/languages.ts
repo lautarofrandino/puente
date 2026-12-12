@@ -1,3 +1,4 @@
+import type { ExploreMeta } from "./explore";
 export const languages = {
   en: "English", es: "Español", pt: "Português", fr: "Français",
   de: "Deutsch", it: "Italiano", ja: "日本語", ko: "한국어", zh: "中文",
@@ -21,7 +22,7 @@ export const memoryFields = {
   tasks: ["Tasks", "Tareas"],
 } as const;
 
-export type Notes = { title: string; summary: string } & Record<keyof typeof memoryFields, string[]>;
+export type Notes = { explore?: ExploreMeta; title: string; summary: string } & Record<keyof typeof memoryFields, string[]>;
 
 export type SessionKind = "event" | "conversation" | "team";
 
@@ -34,7 +35,7 @@ export type Session = {
   language: Language;
   source: string;
   translation: string;
-  notes: Notes | null;
+  notes: Partial<Notes> | null;
 };
 
 export const releaseLanguages = Object.fromEntries(

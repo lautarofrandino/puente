@@ -1,0 +1,61 @@
+import type { Language, Session } from "./languages";
+
+export type EventInfo = { name: string; date: string };
+export type ExploreMeta = {
+  event: EventInfo;
+  personal: string;
+  origin: "mic" | "text";
+  highlights: { ms: number; excerpt: string }[];
+};
+export type ExploreDraft = {
+  id: string; language: Language; event: EventInfo; personal: string; moments: number[];
+  source: string; translation: string; elapsed: number;
+  segments: { start_ms: number; source: string; translation: string }[];
+};
+
+export const emptyEvent: EventInfo = { name: "", date: "" };
+export const draftKey = (owner: string) => "puente-explore-v1:" + owner;
+export function eventKey(event: EventInfo) {
+  return JSON.stringify([event.name.trim().toLowerCase(), event.date]);
+}
+export function groupEvents(items: Session[]) {
+  const groups = new Map<string, { event: EventInfo; sessions: Session[] }>();
+  for (const item of items) {
+    const event = item.notes?.explore?.event;
+    if (item.kind !== "event" || !event?.name?.trim()) continue;
+    const key = eventKey(event);
+    const group = groups.get(key) ?? { event, sessions: [] };
+    group.sessions.push(item);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+export function highlights(marks: number[], segments: ExploreDraft["segments"]) {
+  return marks.map(ms => {
+    const segment = segments.findLast(row => row.start_ms <= ms);
+    return { ms, excerpt: (segment?.translation || segment?.source || "").trim().slice(0, 320) };
+  });
+}
+
+export function importText(filename: string, bytes: ArrayBuffer) {
+  if (!/\.(txt|md|markdown)$/i.test(filename) || bytes.byteLength > 24000) throw Error("format");
+  const text = new TextDecoder("utf-8", {fatal:true}).decode(bytes).replace(/\r\n?/g, "\n").trim();
+  if (!text || text.length > 6000 || text.includes("\0")) throw Error("content");
+  return text;
+}
+
+export function readDraft(raw: string | null, valid: (code: unknown) => code is Language): ExploreDraft | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw);
+    if (!value || !valid(value.language) || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value.id) ||
+      typeof value.source !== "string" || typeof value.translation !== "string" ||
+      typeof value.event?.name !== "string" || typeof value.event.date !== "string" ||
+      typeof value.personal !== "string" || !Number.isInteger(value.elapsed) || value.elapsed < 0 ||
+      !Array.isArray(value.moments) || value.moments.length > 50 || !value.moments.every((ms: number) => Number.isInteger(ms) && ms >= 0 && ms <= 7200000) ||
+      !Array.isArray(value.segments) || !value.segments.every((row: ExploreDraft["segments"][number]) =>
+        Number.isInteger(row.start_ms) && typeof row.source === "string" && typeof row.translation === "string")) return null;
+    return value;
+  } catch { return null; }
+}
