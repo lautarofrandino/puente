@@ -15,3 +15,45 @@ test("room diagnostics accept SQLSTATE and PostgREST codes and discard arbitrary
   assert.equal(roomErrorCode({ code: "PGRST202" }), "PGRST202");
   assert.equal(roomErrorCode({ code: "invalid data" }), undefined);
 });
+
+import { peerFromPresence, takeTranslatedTurns } from "../lib/remote-room.ts";
+import { isLanguage } from "../lib/languages.ts";
+import { playbackQueue } from "../lib/playback-queue.ts";
+import { cachedRoomTranslations } from "../lib/room-translation-cache.ts";
+
+test("presence separates identities, radio state and spoken and target language", () => {
+  const alice = { id: "a", name: "Lautaro", source: "es", language: "es", muted: false, speaking: true };
+  const bob = { id: "b", name: " Alex ", source: "en", language: "es", muted: true, speaking: true };
+  const peers = { a: [alice], b: [bob] };
+  assert.deepEqual(peerFromPresence(peers, "a", isLanguage), { ...bob, name: "Alex", speaking: false });
+  assert.deepEqual(peerFromPresence(peers, "b", isLanguage), alice);
+  assert.equal(peerFromPresence({a:[alice]}, "a", isLanguage), undefined);
+  assert.equal(peerFromPresence({b:[alice]}, "a", isLanguage), undefined);
+  assert.equal(peerFromPresence({b:[bob, {...bob, name:"Ana"}]}, "a", isLanguage).name, "Ana");
+});
+
+test("out-of-order translations wait for capture, preserve order and do not replay", () => {
+  const ids = new Set(["first", "second"]);
+  const text = { first: "Uno", second: "Dos", history: "Ayer" };
+  assert.deepEqual(takeTranslatedTurns(ids, { second: "Dos" }, false), []);
+  assert.deepEqual(takeTranslatedTurns(ids, text, true), []);
+  assert.deepEqual(takeTranslatedTurns(ids, text, false), ["Uno", "Dos"]);
+  assert.deepEqual(takeTranslatedTurns(ids, text, false), []);
+});
+
+test("controlled two-way room translation cache feeds independent playback queues once", async () => {
+  const played = { en: [], es: [] };
+  const fixture = { Hola: "Hello", Goodbye: "Adiós" };
+  await Promise.all(["en","es"].map(async language => {
+    const queue = playbackQueue(async text => { played[language].push(text); }, 8);
+    const message = { id: language, body: language === "en" ? "Hola" : "Goodbye" };
+    const pending = new Set([message.id]);
+    const response = await cachedRoomTranslations("controlled", language, [message],
+      async rows => rows.map(({id,body}) => ({ id, text: fixture[body] })));
+    for (let replay = 0; replay < 2; replay++) {
+      const texts = Object.fromEntries(response.map(({id,text}) => [id,text]));
+      for (const text of takeTranslatedTurns(pending, texts, false)) queue.enqueue(text);
+    }
+  }));
+  assert.deepEqual(played,{ en:["Hello"], es:["Adiós"] });
+});

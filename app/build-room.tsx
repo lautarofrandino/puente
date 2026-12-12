@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { supportedVoices, type Preferences } from "../lib/preferences";
 import TeamMemory from "./team-memory";
 import RemoteCallStage from "./remote-call-stage";
-import { invitationCode, roomErrorCode, type RoomPeer } from "../lib/remote-room";
+import { peerFromPresence, takeTranslatedTurns, invitationCode, roomErrorCode, type RoomPeer } from "../lib/remote-room";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ArrowUpRight, Copy, Mic, Plus, Search, Send, Share2, Users, Volume2 } from "lucide-react";
 import { describeBrowserVoice, describeVoiceError } from "../lib/voice-errors";
@@ -20,10 +20,12 @@ type Task = { id: string; body: string; done: boolean; kind?: "task" | "idea"; i
 type Translate = (en: string, es: string) => string;
 type Ask = <T>(operation: string, payload: object, signal?: AbortSignal) => Promise<T>;
 
-export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onSave, privateRoom = false, preferredChannel = "general", connectionMode, onPrivateSave, guest = false }: {
+export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onSave, privateRoom = false, preferredChannel = "general", connectionMode, profileName, updatePreferences, onPrivateSave, guest = false }: {
   db: SupabaseClient; userId: string; ai: Ask; t: Translate; privateRoom?: boolean;
   defaultLanguage: Language;
   preferences: Preferences;
+  profileName?: string;
+  updatePreferences?: (patch: Partial<Preferences>) => void;
   preferredChannel?: RoomChannel;
   guest?: boolean;
   connectionMode?: "remote" | "messages";
@@ -40,14 +42,28 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
   const micDialog = useRef<HTMLDialogElement>(null);
   const [speaking, setSpeaking] = useState(false);
   const speakingRef = useRef(false);
-  const lastVoice = useRef(0);
+  const lastVoice = useRef(-Infinity);
+  const [presenceError, setPresenceError] = useState(false);
+  const [presenceRetry, setPresenceRetry] = useState(0);
+  const micLive = useRef(false);
+  const sourceRef = useRef(preferences.source);
   const [peer, setPeer] = useState<RoomPeer>();
   const [rooms, setRooms] = useState<Room[]>([]);
   const [room, setRoom] = useState<Room | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [channel, setRoomChannel] = useState<RoomChannel>("general");
   const [supportsChannels, setSupportsChannels] = useState(false);
+  const displayKey = privateRoom ? "puente-connect-display-name:" + userId : "puente-display-name";
   const [displayName, setDisplayName] = useState("");
+  const editedName = useRef(false);
+  function editName(value: string) {
+    editedName.current = true;
+    setDisplayName(value);
+    localStorage.setItem(displayKey, value);
+  }
+  useEffect(() => {
+    if (!editedName.current) setDisplayName(localStorage.getItem(displayKey) ?? profileName ?? "");
+  }, [displayKey, profileName]);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [preferredVoice, setPreferredVoice] = useState<string>(preferences.voice);
   const [allowMemory, setAllowMemory] = useState(false);
@@ -111,6 +127,17 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
   const lastRun = useRef(0);
   const presenceLanguage = useRef(language);
 
+  useEffect(() => {
+    if (!privateRoom || room) return;
+    setLanguage(defaultLanguage);
+    playPreferences.current.rate = preferences.rate;
+    setPlayRate(preferences.rate);
+    setPreferredVoice(preferences.voice);
+    setAutoVoice(preferences.autoplay);
+    setShowVoiceCaptions(preferences.captions);
+    voiceEnabled.current = preferences.autoplay;
+  }, [privateRoom, room, defaultLanguage, preferences.voice, preferences.rate, preferences.autoplay, preferences.captions]);
+
   function roomFailure(error: { code?: string } | null, label: string) {
     const code = roomErrorCode(error);
     const hint = code === "42P01" || code === "PGRST205" ? t("Room tables unavailable.", "Las tablas de salas no están disponibles.")
@@ -129,13 +156,14 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
   }, [entryMode, remote, room]);
 
   useEffect(() => {
+    micLive.current = voiceState === "recording";
+    sourceRef.current = preferences.source;
     visibleName.current = displayName;
     presenceLanguage.current = language;
     trackPresence.current?.(displayName, language, speaking);
-  }, [displayName, language, speaking]);
+  }, [displayName, language, speaking, voiceState, preferences.source]);
   useEffect(() => { translate.current = ai; translateLabel.current = t; }, [ai, t]);
   useEffect(() => {
-    setDisplayName(localStorage.getItem(privateRoom ? "puente-connect-display-name" : "puente-display-name") ?? "");
     const code = new URLSearchParams(location.search).get(inviteParam);
     if (code) { setInvite(code); if (privateRoom) setEntryMode("join"); }
   }, [inviteParam, privateRoom]);
@@ -181,29 +209,34 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
   useEffect(() => {
     if (!room || !supportsChannels) return;
     let mounted = true;
-    const presence = db.channel(`puente-presence:${room.id}`, { config: { private: true, presence: { key: userId } } })
+    let revision = 0;
+    const presence = db.channel(`puente-presence:${room.id}`, { config: { private: true, presence: { key: userId, enabled: true } } })
       .on("presence", { event: "sync" }, () => {
         if (!mounted) return;
         const peers = presence.presenceState<RoomPeer>();
         setOnline(Object.keys(peers).length);
-        const remoteState = Object.entries(peers).find(([key]) => key !== userId)?.[1];
-        if (privateRoom) setPeer(remoteState?.length ? {
-          name: remoteState.find((entry) => typeof entry.name === "string" && entry.name.trim())?.name?.slice(0, 40),
-          language: isLanguage(remoteState[0].language) ? remoteState[0].language : undefined,
-          speaking: remoteState.some((entry) => entry.speaking === true),
-        } : undefined);
-        if (privateRoom) setParticipants(Object.entries(peers).filter(([key]) => key !== userId)
-          .map(([, entries]) => (typeof entries[0]?.name === "string" ? entries[0].name.slice(0, 40) : "") ||
-            translateLabel.current("Other participant", "Otra persona")));
+        if (privateRoom) {
+          const other = peerFromPresence(peers, userId, isLanguage);
+          setPeer(other);
+          setParticipants(other ? [other.name || translateLabel.current("Other participant", "Otra persona")] : []);
+        }
       }).subscribe((status) => {
         if (!mounted) return;
         if (status === "SUBSCRIBED") {
-          trackPresence.current = (name, language, speaking) => { void presence.track(privateRoom ? { name: name.trim(), language, speaking } : { connected: true }); };
+          trackPresence.current = (name, language, speaking) => {
+            const current = ++revision;
+            void presence.track(privateRoom ? {
+              id: userId, name: name.trim().slice(0, 40), language, source: sourceRef.current,
+              speaking: micLive.current && speaking, muted: !micLive.current,
+            } : { connected: true }).then(result => {
+              if (mounted && current === revision) setPresenceError(result !== "ok");
+            }).catch(() => { if (mounted && current === revision) setPresenceError(true); });
+          };
           trackPresence.current(visibleName.current, presenceLanguage.current, speakingRef.current);
-        } else { setOnline(null); setParticipants([]); setPeer(undefined); trackPresence.current = null; }
+        } else { revision++; setPresenceError(true); setOnline(null); setParticipants([]); setPeer(undefined); trackPresence.current = null; }
       });
     return () => { mounted = false; trackPresence.current = null; void db.removeChannel(presence); };
-  }, [db, room, supportsChannels, userId, privateRoom]);
+  }, [db, room, supportsChannels, userId, privateRoom, presenceRetry]);
 
   useEffect(() => {
     if (!room) return;
@@ -218,7 +251,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
       if (known) {
         for (const row of rows) if (!known.has(row.id)) {
           known.add(row.id);
-          if (row.sender_id !== userId) speakable.current.add(row.id);
+          if (row.sender_id !== userId && voiceEnabled.current) speakable.current.add(row.id);
         }
       } else knownMessages.current = new Set(rows.map((row) => row.id));
     }
@@ -248,6 +281,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
         const rows = (feed.data as unknown as Message[]).reverse();
         acceptMessages(rows);
         setMessages((current) => {
+          if (rows.length === current.length && rows.every((row, i) => row.id === current[i].id)) return current;
           const combined = new Map(current.map((row) => [row.id, row]));
           for (const row of rows) combined.set(row.id, row);
           return [...combined.values()].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)).slice(-50);
@@ -266,9 +300,13 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
     const filter = `room_id=eq.${room.id}`;
     const channel = db.channel(`puente-build-${room.id}`)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "puente_room_messages", filter }, (event) => {
-        if (!mounted || !ready) { schedule(); return; }
+        if (!mounted) return;
         const row = event.new as Message;
-        acceptMessages([row]);
+        // A live insert can arrive before the initial history query finishes.
+        if (!ready) {
+          if (row.sender_id !== userId && voiceEnabled.current) speakable.current.add(row.id);
+          schedule();
+        } else acceptMessages([row]);
         setMessages((current) => current.some((item) => item.id === row.id) ? current
           : [...current, row].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)).slice(-50));
       })
@@ -296,7 +334,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
           setRooms((entries) => entries.filter((entry) => entry.id !== room.id));
           enter(null);
           setNotice(translateLabel.current("You no longer have access to this room.", "Ya no tenés acceso a esta sala."));
-        } else if (!live) void refresh();
+        } else if (!live || privateRoom) void refresh();
       });
     }, 12_000);
     return () => {
@@ -339,12 +377,13 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
   const authorizedMessages = privateRoom ? messages.filter((entry) => entry.allow_memory === true) : [];
   const matchingVoices = voices.filter((entry) => entry.localService && entry.lang.toLowerCase().split("-")[0] === language);
   const pendingIds = visibleMessages.filter((entry) => entry.sender_id !== userId && !(entry.id in translations))
-    .slice(-8).map((entry) => entry.id).join(",");
+    .sort((a,b) => Number(speakable.current.has(b.id)) - Number(speakable.current.has(a.id)))
+    .slice(0,8).map((entry) => entry.id).join(",");
   const playbackChoice = useRef(preferredVoice);
   useEffect(() => { playbackChoice.current = preferredVoice; }, [preferredVoice]);
 
   useEffect(() => {
-    if (!room || !pendingIds || translationError || translationRunning || (privateRoom && voiceState !== "idle")) return;
+    if (!room || !pendingIds || translationError || translationRunning) return;
     const run = lastRun.current;
     const ids = pendingIds.split(",");
     const controller = new AbortController();
@@ -356,27 +395,54 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
         if (run !== lastRun.current || controller.signal.aborted) return;
         if (privateRoom) setVoiceMetrics((current) => ({ ...current, messageTranslationRoundTrip: performance.now() - started }));
         const byId = Object.fromEntries(translations.map(({ id, text }) => [id, text]));
-        setTranslations((current) => ({ ...current, ...Object.fromEntries(ids.map((id) => [id, byId[id] ?? ""])) }));
-        for (const id of ids) {
-          if (!speakable.current.delete(id) || !voiceEnabled.current || voiceBusy.current || !byId[id]) continue;
-          enqueueVoice({
-            text: byId[id], language, voice: playbackChoice.current, ...playPreferences.current,
-            token: async () => (await db.auth.getSession()).data.session?.access_token,
-            onPlaying: privateRoom ? setPlaying : undefined,
-            onTiming: privateRoom ? (timings) => setVoiceMetrics((current) => ({ ...current, ...timings })) : undefined,
-            onFallback: (code) => setNotice(describeBrowserVoice(code, translateLabel.current)),
-            onError: (code) => setNotice(describeVoiceError(code, translateLabel.current)),
-          });
-        }
-      }).catch(() => {
-        if (run === lastRun.current && !controller.signal.aborted) setTranslationError(true);
+        if (ids.some(id => !byId[id]?.trim())) throw new Error("Incomplete translation");
+        setTranslations(current => ({ ...current, ...byId }));
+      }).catch((error) => {
+        if (run !== lastRun.current || controller.signal.aborted) return;
+        setTranslationError(true);
+        setNotice(error instanceof CommunicationError && error.status === 429
+          ? translateLabel.current("Translation limit reached.", "Alcanzaste el límite de traducciones.")
+          : translateLabel.current("Translation unavailable. Retry below.", "No se pudo traducir. Volvé a intentar."));
       }).finally(() => {
         if (translationCall.current === controller) {
           translationCall.current = null;
           if (!controller.signal.aborted) setTranslationRunning(false);
         }
       });
-  }, [db, room, language, pendingIds, translationError, translationRunning, privateRoom, voiceState]);
+  }, [db, room, language, pendingIds, translationError, translationRunning, privateRoom]);
+
+  useEffect(() => {
+    if (!room || !autoVoice || !voiceEnabled.current) return;
+    for (const id of speakable.current) {
+      if (!messages.some(row => row.id === id)) speakable.current.delete(id);
+    }
+    for (const text of takeTranslatedTurns(speakable.current, translations, voiceBusy.current || voiceState !== "idle")) {
+      const queued = performance.now();
+      enqueueVoice({
+        text, language, voice: playbackChoice.current, ...playPreferences.current,
+        token: async () => (await db.auth.getSession()).data.session?.access_token,
+        onPlaying: privateRoom ? active => {
+          setPlaying(active);
+          if (active) setVoiceMetrics(current => ({ ...current, playbackStart: performance.now() - queued }));
+        } : undefined,
+        onTiming: privateRoom ? timings => setVoiceMetrics(current => ({ ...current, ...timings })) : undefined,
+        onFallback: code => setNotice(describeBrowserVoice(code, translateLabel.current)),
+        onError: code => setNotice(describeVoiceError(code, translateLabel.current)),
+      });
+    }
+  }, [db, room, translations, autoVoice, voiceState, language, privateRoom, messages]);
+
+  function enableAudio() {
+    void unlockPlayback().catch(() => setNotice(describeVoiceError("voice_autoplay", translateLabel.current)));
+  }
+
+  function changeAudio(enabled: boolean) {
+    voiceEnabled.current = enabled;
+    setAutoVoice(enabled);
+    updatePreferences?.({ autoplay: enabled });
+    if (enabled) enableAudio();
+    else { speakable.current.clear(); stopPlayback(); }
+  }
 
   useEffect(() => {
     if (!remote || !room || !memoryConsent || !memoryReady || !authorizedMessages.length) return;
@@ -433,12 +499,15 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
     setRoomChannel(preferredChannel);
     setSupportsChannels(false);
     setOnline(null);
+    setPresenceError(false);
+    setVoiceMetrics({});
+    setMessage("");
     setVoiceConsent(false);
     setAllowMemory(false);
     setMemoryReady(false);
     setMemoryConsent(false);
     setDelivery("idle");
-    setRoomSettings(false);
+    setRoomSettings(Boolean(next && privateRoom && !displayName.trim()));
     setReceipts(new Set());
     acknowledged.current.clear();
     setParticipants([]);
@@ -471,11 +540,15 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
       ? { room_id: room.id, body, channel: destination, speaker_name: displayName.trim() || null }
       : { room_id: room.id, body };
     if (privateRoom && memoryReady) payload.allow_memory = allowMemory;
+    const sentAt = performance.now();
     if (privateRoom) setDelivery("sending");
     try {
       const { error } = await db.from("puente_room_messages").insert(payload);
       if (error) throw new Error(t("Could not send your message.", "No se pudo enviar el mensaje."));
-      if (privateRoom) setDelivery("stored");
+      if (privateRoom) {
+        setDelivery("stored");
+        setVoiceMetrics(current => ({ ...current, persist: performance.now() - sentAt }));
+      }
     } catch (error) {
       if (privateRoom) setDelivery("error");
       throw error;
@@ -484,6 +557,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
   }
 
   function resetVoiceLevel() {
+    lastVoice.current = -Infinity;
     if (meter.current) meter.current.value = 0;
     speakingRef.current = false;
     setSpeaking(false);
@@ -520,7 +594,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
       return;
     }
     stopPlayback();
-    if (privateRoom) void unlockPlayback().catch(() => {});
+    if (privateRoom) enableAudio();
     const started = performance.now();
     if (voiceBusy.current) return;
     voiceBusy.current = true;
@@ -537,12 +611,17 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
           const result = await audioSegment(audio, language,
             async () => (await db.auth.getSession()).data.session?.access_token, controller.signal, "transcribe", preferences.source === "auto" ? undefined : preferences.source);
           source = result.source;
-          if (privateRoom && !controller.signal.aborted) setVoiceMetrics({ captureAndTranscription: performance.now() - started, ...result.timings });
+          if (privateRoom && !controller.signal.aborted) {
+            const { translation: _unused, ...timings }: Record<string, number> = result.timings;
+            setVoiceMetrics(current => ({ ...current, captureAndTranscription: performance.now() - started, ...timings }));
+          }
         } catch (error) {
           if (controller.signal.aborted) throw error;
           throw new Error(error instanceof CommunicationError && error.status === 429
             ? t("Audio translation limit reached.", "Alcanzaste el límite de traducción de audio.")
-            : t("Could not transcribe your message.", "No se pudo transcribir tu mensaje."));
+            : error instanceof CommunicationError && error.status === 502
+              ? t("Transcription service unavailable.", "El servicio de transcripción no está disponible.")
+              : t("Could not transcribe your message.", "No se pudo transcribir tu mensaje."));
         }
         if (typeof source !== "string" || !source.trim()) throw new Error(t("No speech was detected.", "No se detectó voz."));
         if (!controller.signal.aborted) await sendMessage(source.trim().slice(0, 1200), "voice");
@@ -553,7 +632,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
         }
       }, controller.signal, { deviceId: preferences.microphoneId, skipSilence: privateRoom, level: (level) => {
         if (meter.current) meter.current.value = level;
-        if (!remote) return;
+        if (!privateRoom) return;
         const now = performance.now();
         if (level > .08) lastVoice.current = now;
         const active = now - lastVoice.current < 320;
@@ -577,6 +656,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
   }
 
   async function open(create: boolean) {
+    if (privateRoom && autoVoice) enableAudio();
     await run(async () => {
       const code = privateRoom ? invitationCode(invite) : invitationCode(invite.trim());
       if (!create && !code) throw new Error(t("Enter a valid invitation link or code.", "Ingresá un enlace o código de invitación válido."));
@@ -625,6 +705,15 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
     });
   }
 
+  const timingLabels: Record<string,string> = {
+    transcription: t("Transcription", "Transcripción"), segmentRoundTrip: t("Audio request", "Solicitud de audio"),
+    captureAndTranscription: t("Capture and transcription", "Captura y transcripción"), persist: t("Message storage", "Guardado del mensaje"),
+    messageTranslationRoundTrip: t("Translation request", "Solicitud de traducción"), speech_headers: t("Voice response", "Respuesta de voz"),
+    speechRoundTrip: t("Voice download", "Descarga de voz"), decode: t("Audio decoding", "Decodificación de audio"),
+    translation: t("Translation", "Traducción"), playbackStart: t("Queue to playback", "Desde la cola hasta la reproducción"),
+  };
+  const roomLocale = preferences.locale === "es" ? "es" : "en";
+  const languageNames = new Intl.DisplayNames([preferences.locale], { type: "language" });
   const heading = privateRoom ? t("Private conversation", "Conversación privada") : t("Build together", "Construí en equipo");
   const roomMatches = rooms.filter((entry) => entry.name.toLocaleLowerCase().includes(searchRooms.trim().toLocaleLowerCase()));
   const invitationLink = (code: string) => {
@@ -638,20 +727,20 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
       ? <label>{t("Conversation name", "Nombre de la conversación")}<input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required /></label>
       : <label>{t("Invitation link or code", "Enlace o código de invitación")}<input value={invite} onChange={(event) => setInvite(event.target.value)} maxLength={500} required /></label>}
     <label>{t("Your name", "Tu nombre")}<input value={displayName} onChange={(event) => {
-      setDisplayName(event.target.value);
-      localStorage.setItem("puente-connect-display-name", event.target.value);
-    }} maxLength={40} placeholder={t("Guest", "Invitado")} /></label>
-    {remote && <>
-      <label>{t("Receive in", "Recibir en")}<select value={language} onChange={(event) => setLanguage(event.target.value as Language)}>
-        {Object.entries(languages).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+      editName(event.target.value);
+    }} maxLength={40} required pattern={String.raw`.*\S.*`} autoComplete="nickname" placeholder={t("Visible name", "Nombre visible")} /></label>
+    <>
+      <label className="check"><input type="checkbox" checked={autoVoice} onChange={event => changeAudio(event.target.checked)} />{t("Listen to incoming translations automatically", "Escuchar automáticamente las traducciones recibidas")}</label>
+      <label>{t("Receive in", "Recibir en")}<select value={language} onChange={event => { setLanguage(event.target.value as Language); updatePreferences?.({language: event.target.value as Language}); }}>
+        {Object.entries(languages).map(([code, label]) => <option key={code} value={code}>{privateRoom ? languageNames.of(code) ?? label : label}</option>)}
       </select></label>
-      <label>{t("Voice", "Voz")}<select value={preferredVoice} onChange={(event) => setPreferredVoice(event.target.value)}>
+      <label>{t("Voice", "Voz")}<select value={preferredVoice} onChange={event => { setPreferredVoice(event.target.value); updatePreferences?.({voice: event.target.value as Preferences["voice"]}); }}>
         {supportedVoices.map((voice) => <option key={voice} value={`openai:${voice}`}>{voice}</option>)}
       </select></label>
-    </>}
+    </>
     <div className="actions">
       {remote && <button type="button" className="quiet" disabled={busy} onClick={() => setEntryMode(null)}>{t("Cancel", "Cancelar")}</button>}
-      <button className="primary" disabled={busy || !(entryMode === "create" ? name : invite).trim()}>
+      <button className="primary" disabled={busy || !displayName.trim() || !(entryMode === "create" ? name : invite).trim()}>
         {busy ? t("Opening…", "Abriendo…") : entryMode === "create" ? t("Create and get link", "Crear y obtener enlace") : t("Join", "Unirme")}
       </button>
     </div>
@@ -676,8 +765,8 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
         {roomLoad === "loading" && <p role="status" className="muted">{t("Loading conversations…", "Cargando conversaciones…")}</p>}
         {roomLoad === "error" && <div><button className="quiet" onClick={() => setReloadRooms((value) => value + 1)}>{t("Retry loading", "Volver a cargar")}</button></div>}
         {rooms.length > 0 && <label className="connect-search"><Search size={17} aria-hidden="true" /><input aria-label={t("Search conversations", "Buscar conversaciones")} placeholder={t("Search conversations", "Buscar conversaciones")} value={searchRooms} onChange={(event) => setSearchRooms(event.target.value)} /></label>}
-        {roomMatches.length ? roomMatches.map((entry) => <button className="connect-conversation-row" key={entry.id} disabled={busy} onClick={() => enter(entry)}>
-          <span>{entry.name}{remote && entry.created_at && <small> · {new Date(entry.created_at).toLocaleDateString()}</small>}</span><ArrowUpRight size={16} /></button>) : roomLoad === "ready" && <p className="muted">{searchRooms ? t("No matching conversations.", "No hay conversaciones que coincidan.") : t("Your conversations will appear here when you create or join one.", "Tus conversaciones van a aparecer acá cuando crees una o te unas.")}</p>}
+        {roomMatches.length ? roomMatches.map((entry) => <button className="connect-conversation-row" key={entry.id} disabled={busy} onClick={() => { if (privateRoom && autoVoice) enableAudio(); enter(entry); }}>
+          <span>{entry.name}{remote && entry.created_at && <small> · {new Date(entry.created_at).toLocaleDateString(roomLocale)}</small>}</span><ArrowUpRight size={16} /></button>) : roomLoad === "ready" && <p className="muted">{searchRooms ? t("No matching conversations.", "No hay conversaciones que coincidan.") : t("Your conversations will appear here when you create or join one.", "Tus conversaciones van a aparecer acá cuando crees una o te unas.")}</p>}
       </section>
     </section> : <>
       <div className="section-title"><Users size={22} /><h2>{heading}</h2></div>
@@ -708,29 +797,31 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
           })}>{t("New invite", "Nueva invitación")}</button>
           {remote && issuedInvite && typeof navigator !== "undefined" && "share" in navigator && <button disabled={busy} onClick={() => void run(async () => {
             try { await navigator.share({ title: room.name, url: invitationLink(issuedInvite) }); }
-            catch (error) { if (!(error instanceof DOMException) || error.name !== "AbortError") throw error; }
+            catch (error) { if (!(error instanceof DOMException) || error.name !== "AbortError") throw new Error(t("Could not share the invitation.", "No se pudo compartir la invitación.")); }
           })}><Share2 size={16} />{t("Share", "Compartir")}</button>}
           {issuedInvite && <button disabled={busy} onClick={() => void run(async () => {
-            await navigator.clipboard.writeText(invitationLink(issuedInvite));
+            try { await navigator.clipboard.writeText(invitationLink(issuedInvite)); }
+            catch { throw new Error(t("Select and copy the link manually.", "Seleccioná y copiá el enlace manualmente.")); }
             setNotice(t("Invite link copied.", "Enlace de invitación copiado."));
           })}><Copy size={16} />{t("Copy invite", "Copiar invitación")}</button>}
           <button disabled={busy} onClick={() => void run(async () => {
             const { error } = room.expires_at ? await db.rpc("puente_manage_temporary_invite", { p_room: room.id, p_issue: false }) : await db.rpc("connection_revoke_invites", { p_room: room.id });
-            if (error) throw error;
+            if (error) throw new Error(roomFailure(error, "revoke"));
             setIssuedInvite("");
             setNotice(t("Invites revoked.", "Invitaciones revocadas."));
           })}>{t("Revoke invites", "Revocar invitaciones")}</button>
         </div> : <button disabled={busy || voiceState !== "idle"} onClick={() => void run(async () => {
           if (!window.confirm(t("Leave this room?", "¿Salir de esta sala?"))) return;
           const { error } = await db.rpc("connection_leave_room", { p_room: room.id });
-          if (error) throw error;
+          if (error) throw new Error(roomFailure(error, "leave"));
           setRooms((current) => current.filter((entry) => entry.id !== room.id));
           enter(null);
         })}>{t("Leave room", "Salir de la sala")}</button>}
       </div>
+      {privateRoom && presenceError && <p role="status">{t("Presence unavailable.", "No se pudo sincronizar la presencia.")} <button onClick={() => setPresenceRetry(value => value + 1)}>{t("Reconnect", "Reconectar")}</button></p>}
       {remote && <>
-        <RemoteCallStage key={room.id} self={{ name: displayName, language, speaking }} peer={peer} connected={connected}
-          presenceReady={online !== null} voiceState={voiceState} autoplay={autoVoice} captions={showVoiceCaptions} chat={chatOpen} settings={roomSettings} t={t}
+        <RemoteCallStage key={room.id} self={{ name: displayName.trim(), language, speaking, muted: voiceState !== "recording", source: preferences.source === "auto" ? undefined : preferences.source }} peer={peer && { ...peer, name: peer.name || messages.findLast(row => row.sender_id === peer.id)?.speaker_name }} connected={connected}
+          presenceReady={online !== null && !presenceError} voiceState={voiceState} autoplay={autoVoice} captions={showVoiceCaptions} chat={chatOpen} settings={roomSettings} t={t}
           microphone={() => {
             if (voiceState === "recording") { void stopVoice(); return; }
             if (voiceState === "opening") { cancelVoice(); return; }
@@ -738,13 +829,8 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
             if (voiceConsent) void startVoice();
             else micDialog.current?.showModal();
           }}
-          toggleAutoplay={() => {
-            if (!autoVoice) void unlockPlayback().catch(() => {});
-            else stopPlayback();
-            voiceEnabled.current = !autoVoice;
-            setAutoVoice(!autoVoice);
-          }}
-          toggleCaptions={() => setShowVoiceCaptions(!showVoiceCaptions)} toggleChat={() => setChatOpen(!chatOpen)}
+          toggleAutoplay={() => changeAudio(!autoVoice)}
+          toggleCaptions={() => { setShowVoiceCaptions(!showVoiceCaptions); updatePreferences?.({captions: !showVoiceCaptions}); }} toggleChat={() => setChatOpen(!chatOpen)}
           toggleSettings={() => setRoomSettings(!roomSettings)}
           end={() => {
             cancelVoice();
@@ -776,6 +862,8 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
               {t("Allow and speak", "Permitir y hablar")}
             </button></div>
         </dialog>
+        {!autoVoice && <button className="quiet" onClick={() => changeAudio(true)}><Volume2 size={17} />{t("Enable audio for new translations", "Activar audio para las próximas traducciones")}</button>}
+        {preferences.translatedVolume === 0 && <p role="status">{t("Volume is zero. Adjust it in settings.", "El volumen está en cero. Subilo en Ajustes.")}</p>}
         {playing && <div className="remote-stop"><button className="quiet" onClick={stopPlayback}>{t("Stop audio", "Detener audio")}</button></div>}
       </>}
       <div className={privateRoom ? "team-grid team-grid--private" : "team-grid"}>
@@ -784,7 +872,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
             ? t(`${online} online`, `${online} en línea`)
             : connected ? t("Messages synchronized", "Mensajes sincronizados") : privateRoom ? t("Reconnecting · checking for new messages", "Reconectando · buscando mensajes nuevos") : t("Syncing periodically", "Sincronización periódica")}</small></div>}
           {privateRoom && !remote && <div className="stack">
-            {room.expires_at && <small>{t("Expires", "Vence")} · {new Date(room.expires_at).toLocaleString()}</small>}
+            {room.expires_at && <small>{t("Expires", "Vence")} · {new Date(room.expires_at).toLocaleString(roomLocale)}</small>}
             <p>{connectionMode === "remote" ? t("Voice turns and chat", "Turnos de voz y chat") : t("Private texts and voice notes", "Textos privados y notas de voz")}</p>
             <p role="status">{participants.length ? participants.join(", ") : online === null
               ? t("Connecting presence…", "Conectando presencia…") : t("Waiting for the other person", "Esperando a la otra persona")}</p>
@@ -799,31 +887,32 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
               <button aria-pressed={channel === "voice"} onClick={() => setRoomChannel("voice")}># {t("Voice messages", "Mensajes de voz")}</button>
             </div>}
             <label>{t("Display name", "Nombre visible")}<input value={displayName} maxLength={40} onChange={(event) => {
-              setDisplayName(event.target.value);
-              localStorage.setItem(privateRoom ? "puente-connect-display-name" : "puente-display-name", event.target.value);
+              editName(event.target.value);
             }} /></label>
           </>}
           {(!privateRoom || roomSettings) && <div className="stack">
+          {privateRoom && <label>{t("I speak", "Hablo")}<select disabled={voiceState !== "idle"} value={preferences.source} onChange={event => updatePreferences?.({source: event.target.value as Preferences["source"]})}>
+            <option value="auto">{t("Detect automatically", "Detectar automáticamente")}</option>
+            {Object.entries(languages).map(([code,label]) => <option key={code} value={code}>{privateRoom ? languageNames.of(code) ?? label : label}</option>)}
+          </select></label>}
           <label>{t("Read messages in", "Leé mensajes en")}<select value={language} onChange={(event) => {
             lastRun.current++;
             translationCall.current?.abort();
             stopPlayback();
             setTranslationRunning(false);
             setLanguage(event.target.value as Language);
+            updatePreferences?.({language: event.target.value as Language});
             setTranslations({});
             setTranslationError(false);
             setSummary("");
             setSuggestions([]);
-          }}>{Object.entries(languages).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>
+          }}>{Object.entries(languages).map(([code, label]) => <option key={code} value={code}>{privateRoom ? languageNames.of(code) ?? label : label}</option>)}</select></label>
           <label className="check"><input type="checkbox" checked={autoVoice} onChange={(event) => {
-            const enabled = event.target.checked;
-            voiceEnabled.current = enabled;
-            setAutoVoice(enabled);
-            if (enabled) void unlockPlayback().catch(() => {});
-            else stopPlayback();
+            changeAudio(event.target.checked);
           }} />{t("Play new translated messages automatically · AI voice", "Reproducir mensajes nuevos traducidos · voz de IA")}</label>
           <label>{t("Playback voice", "Voz de reproducción")}<select value={preferredVoice.startsWith("openai:") || matchingVoices.some((entry) => entry.voiceURI === preferredVoice) ? preferredVoice : ""} onChange={(event) => {
             setPreferredVoice(event.target.value);
+            if (event.target.value.startsWith("openai:")) updatePreferences?.({voice: event.target.value as Preferences["voice"]});
           }}>
             <option value="">{t("Automatic", "Automática")}</option>
             {supportedVoices.map((voice) => <option key={voice} value={`openai:${voice}`}>{voice}</option>)}
@@ -835,13 +924,15 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
                 const rate = +event.target.value;
                 playPreferences.current.rate = rate;
                 setPlayRate(rate);
+                updatePreferences?.({rate});
               }} /></label>
-              <label>{t("Voice volume", "Volumen de voz")} · {Math.round(playVolume * 100)}%<input type="range" min="0" max="1" step=".05" value={playVolume} onChange={(event) => {
+              <label>{t("Voice volume", "Volumen de voz")} · {Math.round((privateRoom ? preferences.translatedVolume : playVolume) * 100)}%<input type="range" min="0" max="1" step=".05" value={privateRoom ? preferences.translatedVolume : playVolume} onChange={(event) => {
                 const volume = +event.target.value;
+                if (privateRoom) { updatePreferences?.({translatedVolume: volume}); return; }
                 playPreferences.current.volume = volume;
                 setPlayVolume(volume);
               }} /></label>
-              <label className="check"><input type="checkbox" checked={showVoiceCaptions} onChange={(event) => setShowVoiceCaptions(event.target.checked)} />{t("Show voice-turn captions", "Mostrar subtítulos de los turnos de voz")}</label>
+              <label className="check"><input type="checkbox" checked={showVoiceCaptions} onChange={event => { setShowVoiceCaptions(event.target.checked); updatePreferences?.({captions: event.target.checked}); }} />{t("Show voice-turn captions", "Mostrar subtítulos de los turnos de voz")}</label>
             </div>
           </details>
           </div>}
@@ -849,7 +940,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
           <div className="room-messages">
             {renderedMessages.length === 0 && <p className="muted">{remote && !chatOpen ? t("Voice turns appear here.", "Los turnos de voz aparecen acá.") : t("Start the conversation.", "Empezá la conversación.")}</p>}
             {renderedMessages.map((entry) => <div key={entry.id} className="message-bubble" data-mine={entry.sender_id === userId}>
-              <small>{entry.sender_id === userId ? t("You", "Vos") : entry.speaker_name || (privateRoom ? t("Other participant", "Otra persona") : t("Teammate", "Integrante"))}{privateRoom && entry.channel === "voice" ? (remote ? t(" · Voice turn", " · Turno de voz") : t(" · Voice note", " · Nota de voz")) : ""} · {new Date(entry.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>
+              <small>{entry.sender_id === userId ? t("You", "Vos") : entry.speaker_name || (privateRoom ? t("Other participant", "Otra persona") : t("Teammate", "Integrante"))}{privateRoom && entry.channel === "voice" ? (remote ? t(" · Voice turn", " · Turno de voz") : t(" · Voice note", " · Nota de voz")) : ""} · {new Date(entry.created_at).toLocaleTimeString(roomLocale, { hour: "2-digit", minute: "2-digit" })}</small>
               {privateRoom && entry.sender_id === userId && <small>{receipts.has(entry.id)
                 ? t("Delivered to the other device", "Entregado al otro dispositivo") : t("Saved", "Guardado")}</small>}
               {(entry.channel !== "voice" || showVoiceCaptions) && <p className={remote && entry.channel === "voice" ? "remote-translation" : undefined}
@@ -857,7 +948,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
                   ? t("Translation pending…", "Traducción pendiente…") : entry.body)}</p>}
               {translations[entry.id] && <button className="quiet" disabled={privateRoom && voiceState !== "idle"} aria-label={t("Play translated message", "Escuchar mensaje traducido")} onClick={() => {
                 stopPlayback();
-                void unlockPlayback().catch(() => {});
+                enableAudio();
                 enqueueVoice({ text: translations[entry.id], language, voice: preferredVoice, ...playPreferences.current,
                   token: async () => (await db.auth.getSession()).data.session?.access_token,
                   onPlaying: privateRoom ? setPlaying : undefined,
@@ -886,7 +977,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
               source: entry.body, translation: resolved[entry.id],
             })));
           })}>{t("Save recent messages to Memory", "Guardar mensajes recientes en Memoria")}</button></div>}
-          {translationError && <button onClick={() => setTranslationError(false)}>{t("Retry translation", "Reintentar traducción")}</button>}
+          {translationError && <button onClick={() => { setTranslationError(false); setNotice(""); }}>{t("Retry translation", "Reintentar traducción")}</button>}
           {privateRoom && memoryReady && <label className="check"><input type="checkbox" checked={allowMemory} disabled={voiceState !== "idle" || busy} onChange={(event) => setAllowMemory(event.target.checked)} />{t("Allow this conversation's participants to save my next messages in their Memory.", "Permitir que los participantes guarden mis próximos mensajes en su Memoria.")}</label>}
           {!remote && supportsChannels && (privateRoom || channel === "voice") && <div className="stack">
             {privateRoom && <meter ref={meter} min={0} max={1} value={0} aria-label={t("Microphone level", "Nivel del micrófono")} />}
@@ -921,8 +1012,10 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
           </form>}
           {privateRoom && delivery !== "idle" && <p role="status">{delivery === "sending" ? t("Sending…", "Enviando…")
             : delivery === "stored" ? t("Saved in this conversation", "Guardado en esta conversación") : t("Send failed", "Falló el envío")}</p>}
-          {privateRoom && process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_PUENTE_AUDIO_DIAGNOSTICS === "1" && Object.keys(voiceMetrics).length > 0 && <details><summary>{t("Audio timings", "Tiempos de audio")}</summary>
-            <ul>{Object.entries(voiceMetrics).map(([stage, ms]) => <li key={stage}>{stage} · {Math.round(ms)} ms</li>)}</ul></details>}
+          {privateRoom && roomSettings && <details><summary>{t("Audio diagnostics", "Diagnóstico de audio")}</summary>
+            <p>{t("Waiting for translation", "Pendientes de traducción")} · {visibleMessages.filter(entry => entry.sender_id !== userId && !translations[entry.id]).length}</p>
+            <p>{connected ? t("Live messages", "Mensajes en vivo") : t("Periodic sync", "Sincronización periódica")} · {playing ? t("Playing", "Reproduciendo") : !autoVoice ? t("Manual playback", "Reproducción manual") : t("Automatic playback", "Reproducción automática")}</p>
+            <ul>{Object.entries(voiceMetrics).map(([stage, ms]) => <li key={stage}>{timingLabels[stage] ?? t("Audio", "Audio")} · {Math.round(ms)} ms</li>)}</ul></details>}
           {onPrivateSave && authorizedMessages.length > 0 && <details><summary>{t("Save authorized messages", "Guardar mensajes autorizados")}</summary>
             <div className="stack">
               <label className="check"><input type="checkbox" checked={memoryConsent} onChange={(event) => setMemoryConsent(event.target.checked)} />{t("Save the messages whose authors explicitly allowed it.", "Guardar los mensajes cuyos autores lo autorizaron expresamente.")}</label>

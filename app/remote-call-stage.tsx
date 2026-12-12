@@ -14,6 +14,7 @@ export default function RemoteCallStage({ self, peer, connected, presenceReady, 
   toggleChat: () => void; toggleSettings: () => void; end: () => void;
   t: (en: string, es: string) => string;
 }) {
+  const names = new Intl.DisplayNames([t("en", "es")], { type: "language" });
   const [joinedAt] = useState(() => Date.now());
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
@@ -34,17 +35,18 @@ export default function RemoteCallStage({ self, peer, connected, presenceReady, 
     <div className="remote-participants">
       {[self, peer].map((participant, index) => <div className="stack remote-participant" key={index} data-speaking={participant?.speaking === true}>
         <div className="remote-orb" aria-hidden="true"><AudioLines size={28} /></div>
-        <strong>{participant?.name || (index === 0 ? t("You", "Vos") : t("Guest", "Invitado"))}</strong>
-        <small>{participant?.language ? languages[participant.language] : (index === 1 ? t("Not connected", "Sin conectar") : "")}</small>
+        <strong>{participant?.name || (index === 0 ? t("You", "Vos") : peer ? t("Other participant", "Otra persona") : t("Waiting…", "En espera…"))}</strong>
+        <small>{participant?.language ? t("Receives in ", "Recibe en ") + (names.of(participant.language) ?? languages[participant.language]) : (index === 1 ? t("Not connected", "Sin conectar") : "")}</small>
+        {participant && <small>{participant.source && <>{t("Speaks", "Habla")} {names.of(participant.source)} · </>}{participant.muted ? t("Mic off", "Micrófono apagado") : participant.speaking ? t("Speaking", "Hablando") : participant.muted === false ? t("Mic on", "Micrófono activo") : ""}</small>}
       </div>)}
     </div>
-    <small className="remote-mode">{t("Voice turns · translated audio", "Turnos de voz · audio traducido")}</small>
+    <small className="remote-mode">{autoplay ? t("Voice turns · translated audio", "Turnos de voz · audio traducido") : t("Voice turns · tap Play to listen", "Turnos de voz · tocá Escuchar para oír la traducción")}</small>
     <div className="connect-interaction-bar" role="group" aria-label={t("Call controls", "Controles de conversación")}>
       <button className="quiet" type="button" title={micLabel} disabled={voiceState === "processing"} onClick={microphone}>
         {voiceState === "recording" ? <Mic size={18} /> : <MicOff size={18} />}{micLabel}
       </button>
       <button className="quiet" type="button" aria-pressed={autoplay} onClick={toggleAutoplay} title={t("Play received translations automatically", "Reproducir traducciones recibidas automáticamente")}>
-        {autoplay ? <Volume2 size={17} /> : <VolumeX size={17} />}{t("Auto voice", "Voz automática")}
+        {autoplay ? <Volume2 size={17} /> : <VolumeX size={17} />}{autoplay ? t("Audio on", "Audio activo") : t("Manual audio", "Audio manual")}
       </button>
       <button className="quiet" type="button" aria-pressed={captions} onClick={toggleCaptions}><Captions size={18} />{t("Captions", "Subtítulos")}</button>
       <button className="quiet" type="button" aria-expanded={chat} onClick={toggleChat}><MessageCircle size={17} />{t("Chat", "Chat")}</button>

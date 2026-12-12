@@ -844,7 +844,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
                 }}>{t("Retry", "Reintentar")}</button></div>}
               </section> : connectMode === "local" ? <LocalConversation key={auth.user.id} ownerId={auth.user.id} preferences={preferences} token={token} t={t} onCheckpoint={checkpointConversation} onSave={saveLocalConversation} onExit={() => setConnectMode(null)} />
                 : <BuildRoom key={`${auth.user.id}:${connectMode}`} db={db} userId={auth.user.id} ai={ai} t={t} defaultLanguage={language} preferences={preferences}
-                    onSave={saveRoomConversation} privateRoom guest={auth.user.is_anonymous} connectionMode={connectMode} onPrivateSave={savePrivateConversation} />}
+                    onSave={saveRoomConversation} privateRoom profileName={profileName} updatePreferences={changePreferences} guest={auth.user.is_anonymous} connectionMode={connectMode} onPrivateSave={savePrivateConversation} />}
             </div> :
           !db ? <section className="surface stack"><h2>{t(activeSection[1], activeSection[2])}</h2><p>{t("This workspace needs a Supabase connection.", "Este espacio necesita una conexión con Supabase.")}</p></section> :
             !auth ? <section className="surface stack auth" aria-busy={guestStatus === "loading"}>
