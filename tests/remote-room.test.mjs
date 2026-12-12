@@ -57,3 +57,75 @@ test("controlled two-way room translation cache feeds independent playback queue
   }));
   assert.deepEqual(played,{ en:["Hello"], es:["Adiós"] });
 });
+
+import { roomSubscription, retryDelay, mergeRoomFeed } from "../lib/remote-room.ts";
+
+test("Strict Mode cleanup cancels a pending join and waits for the old topic to leave", async () => {
+  const client = {};
+  const events = [];
+  const leaving = Promise.withResolvers();
+  const subscribe = () => roomSubscription(client, "room", () => {
+    events.push("join");
+    return () => { events.push("leave"); return leaving.promise; };
+  });
+  const probe = subscribe();
+  probe();
+  const first = subscribe();
+  await Promise.resolve();
+  assert.deepEqual(events, ["join"]);
+  first();
+  first();
+  const transient = subscribe();
+  transient();
+  const next = subscribe();
+  await Promise.resolve();
+  assert.deepEqual(events, ["join","leave"]);
+  leaving.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ["join","leave","join"]);
+  next();
+});
+
+test("independent clients recover after a failed unsubscribe without blocking another topic", async () => {
+  const a = {}, b = {};
+  const events = [];
+  const join = (client, topic, name) => roomSubscription(client, topic, () => {
+    events.push(name);
+    return async () => { throw new Error("connection lost"); };
+  });
+  const first = join(a,"room","first");
+  await Promise.resolve();
+  first();
+  const stops = [join(a,"room","retry"),join(b,"room","other"),join(a,"presence","presence")];
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ["first","other","presence","retry"]);
+  stops.forEach(stop => stop());
+  assert.deepEqual([0,1,2,3,25].map(retryDelay),[4000,8000,16000,30000,30000]);
+});
+
+test("persisted refresh fills delivery gaps and preserves newer live messages across duplicate events", () => {
+  const rows = Array.from({length: 52}, (_,i) => ({id: String(i).padStart(2,"0"), created_at:new Date(i * 1000).toISOString()}));
+  const result = mergeRoomFeed([rows[0], rows[51]], rows.slice(1,51).reverse());
+  assert.deepEqual(result, rows.slice(2));
+  assert.equal(mergeRoomFeed(result, [rows[51],rows[28]]), result);
+  const tied = [{id:"b",created_at:"today"}, {id:"a",created_at:"today"}];
+  assert.deepEqual(mergeRoomFeed([],tied).map(row => row.id),["a","b"]);
+});
+
+test("a failed join reports the failure and a remount can retry", async () => {
+  let failures = 0;
+  const client = {};
+  const dispose = roomSubscription(client, "room", () => { throw new Error("join failed"); }, () => failures++);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(failures, 1);
+  dispose();
+  let live = false;
+  const close = roomSubscription(client, "room", () => {
+    live = true;
+    return async () => { live = false; };
+  });
+  await Promise.resolve();
+  assert.ok(live);
+  close();
+  assert.equal(live, false);
+});

@@ -43,3 +43,35 @@ export function takeTranslatedTurns(ids: Set<string>, translations: Record<strin
   }
   return ready;
 }
+
+// Supabase reuses channels by topic. Never subscribe while its old instance is leaving.
+const closing = new WeakMap<object, Map<string, Promise<void>>>();
+export function roomSubscription(client: object, topic: string, start: () => () => Promise<unknown>, failed: () => void = () => {}) {
+  const pending = closing.get(client) ?? new Map<string, Promise<void>>();
+  closing.set(client, pending);
+  let disposed = false;
+  let stop: (() => Promise<unknown>) | undefined;
+  void (pending.get(topic) ?? Promise.resolve()).then(() => {
+    if (!disposed) stop = start();
+  }).catch(() => { if (!disposed) failed(); });
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    if (!stop) return;
+    const done = stop().then(() => {}, () => {}).finally(() => {
+      if (pending.get(topic) === done) pending.delete(topic);
+    });
+    pending.set(topic, done);
+  };
+}
+
+export function mergeRoomFeed<T extends { id: string; created_at: string }>(current: T[], rows: T[]) {
+  const combined = new Map(current.map(row => [row.id, row]));
+  for (const row of rows) combined.set(row.id, row);
+  const next = [...combined.values()].sort((a,b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)).slice(-50);
+  return current.length === next.length && current.every((row, i) => row.id === next[i].id) ? current : next;
+}
+
+export function retryDelay(attempt: number) {
+  return Math.min(30000, 4000 * 2 ** Math.min(attempt, 3));
+}

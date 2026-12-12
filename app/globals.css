@@ -363,3 +363,69 @@ hr { width: 100%; margin: .2rem 0; border: 0; border-top: 1px solid var(--line);
   .remote-workspace .connect-remote-entry { gap: .85rem; }
   .remote-workspace .team-heading { flex-wrap: wrap; }
 }
+
+/* Shared conversation space */
+.call-layout, .inbox-layout { display: grid; gap: 1rem; min-width: 0; grid-template-columns: minmax(0,1fr); align-items: start; }
+.call-layout > *, .inbox-layout > * { min-width: 0; }
+.connect-room .team-heading { gap: .75rem; flex-wrap: wrap; padding-bottom: .6rem; border-bottom: 1px solid var(--line); }
+.connect-room .team-heading h2, .thread-list button { overflow-wrap: anywhere; }
+.invite-sheet .actions { margin-top: 1rem; flex-wrap: wrap; }
+.invite-sheet input { width: 100%; min-width: 0; }
+.remote-call { gap: 1.25rem; padding: 1.2rem .25rem .4rem; background: radial-gradient(ellipse at 50% 30%, #10162780, transparent 70%); }
+.remote-call-status { font-size: .84rem; color: var(--muted); }
+.remote-call-status .connect-status::before { content: ""; display: inline-block; width: .45rem; height: .45rem; margin-right: .55rem; background: #c3a678; border-radius: 50%; }
+.remote-call-status [data-state="live"]::before { background: var(--blue); }
+.remote-call-status [data-state="offline"]::before { background: #d78187; }
+.remote-participants { gap: clamp(.8rem,5vw,4rem); margin: 1.4rem auto .4rem; width: min(100%, 37rem); }
+.remote-participant strong { font-size: clamp(1.1rem,2vw,1.4rem); letter-spacing: -.025em; }
+.remote-orb, .connect-voice-space .connect-orb { background: radial-gradient(ellipse at 34% 18%, #36486b, #151d32 58%, #090b10); border: 1px solid #52658c; color: #dce7ff; }
+.remote-orb { position: relative; width: clamp(86px,13vw,134px); margin-bottom: .8rem; font-size: clamp(1.9rem,4vw,3.25rem); font-weight: 450; }
+.remote-participant:nth-child(2) .remote-orb { background: radial-gradient(ellipse at 34% 18%, #454758, #1e2031 60%, #0a0c11); }
+.remote-participant[data-away="true"] .remote-orb { opacity: .55; }
+.remote-participant[data-speaking="true"] .remote-orb:after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 1px solid var(--blue); }
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion="reduced"]) .remote-participant[data-speaking="true"] .remote-orb:after { animation: voice-ring 1.2s ease-out infinite; }
+}
+@keyframes voice-ring { from { transform: scale(1); opacity: .85; } to { transform: scale(1.24); opacity: 0; } }
+.call-caption { width: min(100%, 36rem); text-align: center; margin-inline: auto; min-height: 6rem; max-height: 32dvh; overflow: auto; overflow-wrap: anywhere; padding: .45rem; }
+.call-caption > p { font-size: clamp(1.35rem,3.3vw,2rem); line-height: 1.3; letter-spacing: -.025em; margin: .35rem 0; text-wrap: balance; }
+.call-caption details, .remote-mode { color: var(--muted); font-size: .85rem; }
+.call-caption summary, .call-privacy summary { cursor: pointer; }
+.remote-call .connect-interaction-bar { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); width: min(100%, 39rem); background: #101117; border: 1px solid #282c36; gap: .3rem; padding: .45rem; border-radius: 22px; }
+.remote-call .connect-interaction-bar button { padding: .65rem .15rem; flex-direction: column; font-size: .75rem; min-height: 60px; line-height: 1.2; overflow-wrap: anywhere; color: #dbe1ee; }
+.remote-call .connect-interaction-bar .call-mic { background: #243150; }
+.remote-call .connect-interaction-bar .call-mic[aria-pressed="true"] { background: var(--blue); color: #080c14; }
+.remote-call .connect-interaction-bar .end-call { color: #ffe8e9; background: #882c39; }
+.remote-call .connect-interaction-bar .end-call:hover { background: #ac3541; }
+.call-layout[data-panel="false"] .team-grid > .surface { border: none; background: transparent; padding: 0; text-align: center; color: var(--muted); font-size: .85rem; }
+.call-privacy .check { margin-top: .65rem; text-align: left; }
+.thread-list { display: none; }
+.connect-room .room-messages { overscroll-behavior: contain; padding: .35rem; }
+.connect-room .message-bubble { padding: .75rem 1rem; }
+.connect-room .message-bubble[data-mine="true"] { background: #1a2641; border-color: #2b406a; }
+.connect-room .message-bubble small { display: block; font-size: .75rem; }
+.connect-room .message-bubble p { margin-block: .3rem; font-size: 1.06rem; }
+.connect-room .message-bubble details { color: var(--muted); font-size: .85rem; }
+@media (min-width: 900px) {
+  .remote-workspace:has(.call-layout[data-panel="true"]) { width: min(100%, 1130px); }
+  .call-layout[data-panel="true"] { grid-template-columns: minmax(0,1fr) minmax(300px,34%); }
+  .call-layout > .team-heading, .call-layout > .connection-warning { grid-column: 1 / -1; }
+  .call-layout[data-panel="true"] .team-grid { grid-column: 2; max-height: 74dvh; overflow: auto; }
+  .inbox-layout { grid-template-columns: minmax(210px,28%) minmax(0,1fr); }
+  .thread-list { display: grid; grid-column: 1; grid-row: 1 / span 3; max-height: 75dvh; overflow: auto; }
+  .thread-list button { display: grid; justify-content: start; text-align: left; }
+  .inbox-layout > :not(.thread-list) { grid-column: 2; }
+}
+@media (max-width: 899px) {
+  .call-layout[data-panel="true"] .team-grid { grid-row: 2; }
+  .call-layout[data-panel="true"] .room-messages { max-height: 33dvh; }
+  .call-layout[data-panel="true"] .remote-participants, .call-layout[data-panel="true"] .call-caption { display: none; }
+  .call-layout[data-panel="true"] .remote-call { position: sticky; bottom: 0; background: var(--paper); padding: .4rem 0 max(.5rem,env(safe-area-inset-bottom)); z-index: 2; gap: .4rem; }
+}
+@media (max-width: 530px) {
+  .remote-call { gap: .85rem; }
+  .remote-call .connect-interaction-bar { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .remote-call .connect-interaction-bar button { min-height: 50px; }
+}
+.remote-call .connect-interaction-bar button { position: relative; }
+.remote-call .unread-count { position: absolute; top: .15rem; right: .3rem; min-width: 1.25rem; padding: .15rem .25rem; background: #afc6ff; color: #090e19; border-radius: 1rem; }

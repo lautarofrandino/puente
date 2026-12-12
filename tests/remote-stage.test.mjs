@@ -13,9 +13,9 @@ const { outputText } = ts.transpileModule(readFileSync(stage, "utf8"), {
 const load = createRequire(stage);
 const component = {};
 new Function("exports", "require", outputText)(component, name => load(name === "../lib/languages" ? name + ".ts" : name));
-const render = peer => renderToStaticMarkup(createElement(component.default, {
+const render = (peer, state = {}) => renderToStaticMarkup(createElement(component.default, {
   self: { name: "Lautaro", language: "es", muted: true }, peer, connected: true, presenceReady: true,
-  voiceState: "idle", autoplay: false, captions: true, t: (_, es) => es,
+  voiceState: "idle", autoplay: false, captions: true, t: (_, es) => es, ...state,
 }));
 
 test("Spanish waiting state has no invented guest or microphone activity", () => {
@@ -32,4 +32,21 @@ test("Spanish room renders the actual peer, language and microphone state", () =
   assert.match(html, /Hablando/);
   assert.equal(html.match(/data-speaking="true"/g)?.length, 1);
   assert.doesNotMatch(html, /English|Guest|Speaking/);
+});
+
+test("an interruption keeps the last name but never an old speaking signal", () => {
+  const peer = {name:"Alex", speaking:true, language:"en"};
+  for (const [state,label] of [
+    [{connected:false}, "Reconectando"],
+    [{presenceReady:false}, "Reconectando"],
+    [{peerAway:true}, "Reconectando"],
+    [{peerAway:true, peerGone:true}, "Sin conexión"],
+    [{disconnected:true}, "Sin conexión"],
+  ]) {
+    const html = render(peer,state);
+    assert.ok(html.includes(label));
+    assert.match(html, /Alex/);
+    assert.doesNotMatch(html,/data-speaking="true"|Hablando|Conectados|Reconnecting|Guest/);
+  }
+  assert.match(render(peer), /Conectados/);
 });
