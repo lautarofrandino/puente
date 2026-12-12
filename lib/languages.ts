@@ -15,6 +15,7 @@ export const memoryFields = {
   questions: ["Open questions", "Preguntas pendientes"],
   mentions: ["People and organizations", "Personas y organizaciones"],
   ideas: ["Ideas", "Ideas"],
+  decisions: ["Decisions", "Decisiones"],
   opportunities: ["Opportunities", "Oportunidades"],
   nextSteps: ["Next steps", "Próximos pasos"],
   tasks: ["Tasks", "Tareas"],
@@ -27,6 +28,7 @@ export type SessionKind = "event" | "conversation" | "team";
 export type Session = {
   kind?: SessionKind;
   moments?: number[];
+  conversation_meta?: { durationMs?: number; participants?: number[]; sourceLanguages?: Language[]; targetLanguages?: Language[] } | null;
   id: string;
   created_at: string;
   language: Language;

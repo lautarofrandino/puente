@@ -6,9 +6,9 @@ import { isLanguage, type Language } from "../lib/languages";
 
 type T = (en: string, es: string) => string;
 
-export default function ConnectionAccount({ db, user, language, voice, applyPreferences, t }: {
+export default function ConnectionAccount({ db, user, language, voice, applyPreferences, onNameChange, onSignOut, t }: {
   db: SupabaseClient; user: User; language: Language; voice: string;
-  applyPreferences: (language: Language, voice: string) => void; t: T;
+  applyPreferences: (language: Language, voice: string) => void; onNameChange: (name: string) => void; onSignOut: () => Promise<void>; t: T;
 }) {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
@@ -34,7 +34,7 @@ export default function ConnectionAccount({ db, user, language, voice, applyPref
     setBusy(true);
     setMessage("");
     try { await action(); }
-    catch { setMessage(t("Connection could not complete this action. Check your session and service setup.", "Connection no pudo completar la acción. Revisá tu sesión y la configuración del servicio.")); }
+    catch { setMessage(t("Puente could not complete this action. Check your session and service setup.", "Puente no pudo completar la acción. Revisá tu sesión y la configuración del servicio.")); }
     finally { setBusy(false); }
   }
 
@@ -50,6 +50,7 @@ export default function ConnectionAccount({ db, user, language, voice, applyPref
         });
         if (error) throw error;
         localStorage.setItem("puente-display-name", name.trim());
+        onNameChange(name.trim());
         applyPreferences(language, selectedVoice);
         setMessage(t("Profile and preferences saved.", "Perfil y preferencias guardados."));
       });
@@ -84,7 +85,9 @@ export default function ConnectionAccount({ db, user, language, voice, applyPref
         if (error) throw error;
         if (data.user?.is_anonymous) setMessage(t("Email confirmation is still pending.", "La confirmación del correo sigue pendiente."));
       })}>{t("I confirmed my email", "Ya confirmé mi correo")}</button></div>
-    </> : <p className="muted">{user.email}</p>}
+    </> : <div className="stack"><p className="muted">{user.email}</p>
+      <div><button disabled={busy} onClick={() => void run(onSignOut)}>{t("Sign out", "Cerrar sesión")}</button></div>
+    </div>}
     {message && <p role="status" className="notice">{message}</p>}
   </div>;
 }

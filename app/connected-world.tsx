@@ -1,25 +1,54 @@
-export default function ConnectedWorld() {
-  return <svg className="connected-world" viewBox="0 0 580 320" aria-hidden="true">
-    <defs>
-      <radialGradient id="world-glow">
-        <stop stopColor="#7395F5" stopOpacity=".18" />
-        <stop offset="1" stopColor="#7395F5" stopOpacity="0" />
-      </radialGradient>
-    </defs>
-    <ellipse cx="355" cy="163" rx="219" ry="148" fill="url(#world-glow)" />
-    <g fill="none" stroke="#79E5D5" strokeWidth="1.1" opacity=".33">
-      <circle cx="355" cy="160" r="115"/>
-      <ellipse cx="355" cy="160" rx="55" ry="115"/>
-      <ellipse cx="355" cy="160" rx="94" ry="115"/>
-      <ellipse cx="355" cy="160" rx="115" ry="50"/>
-      <ellipse cx="355" cy="160" rx="115" ry="85"/>
-      <path d="M240 160h230M355 45v230"/>
-    </g>
-    <g className="world-orbits" fill="none" strokeWidth="1.3">
-      <path d="M249 128Q353 20 447 177M279 233Q306 108 440 94" stroke="#79E5D5"/>
-      <path d="M265 104Q388 105 415 255M317 59Q328 180 454 213" stroke="#7395F5"/>
-    </g>
-    <g fill="#79E5D5"><circle cx="249" cy="128" r="3"/><circle cx="447" cy="177" r="4"/><circle cx="279" cy="233" r="3"/><circle cx="440" cy="94" r="3"/></g>
-    <g fill="#7395F5"><circle cx="265" cy="104" r="3"/><circle cx="415" cy="255" r="3"/><circle cx="317" cy="59" r="3"/><circle cx="454" cy="213" r="3"/></g>
-  </svg>;
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+const base = "https://svs.gsfc.nasa.gov/vis/a030000/a030800/a030878";
+const poster = `${base}/BlackMarble_2016_rotate_print.jpg`;
+const animation = `${base}/BlackMarble_2016_rotate_720p.mp4`;
+const greetings = [["Hola", "es"], ["Hello", "en"], ["Bonjour", "fr"], ["Ciao", "it"], ["Olá", "pt"], ["Hallo", "de"], ["你好", "zh"], ["こんにちは", "ja"]];
+
+export default function ConnectedWorld({ reducedMotion = false }: { reducedMotion?: boolean }) {
+  const [moving, setMoving] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [posterReady, setPosterReady] = useState(false);
+  const stage = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (reducedMotion || !stage.current || !window.IntersectionObserver) { setMoving(false); return; }
+    const media = matchMedia("(min-width: 840px) and (prefers-reduced-motion: no-preference)");
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    let visible = false;
+    const update = () => setMoving(visible && !document.hidden && media.matches &&
+      !connection?.saveData && !["slow-2g", "2g", "3g"].includes(connection?.effectiveType ?? ""));
+    const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; update(); });
+    observer.observe(stage.current);
+    media.addEventListener("change", update);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      observer.disconnect();
+      media.removeEventListener("change", update);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [reducedMotion]);
+
+  return <figure className="orbital-figure">
+    <div className="orbital-stage" ref={stage} aria-hidden="true">
+      <div className="orbital-fallback" />
+      {/* NASA supplies an already rendered globe. The still also works without WebGL or video. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img className="earth-media" data-ready={posterReady} src={poster} alt="" width={1024} height={576}
+        referrerPolicy="no-referrer" onLoad={() => setPosterReady(true)} onError={() => setPosterReady(false)} />
+      {moving && <video className="earth-media earth-video" data-ready={playing} autoPlay muted playsInline loop
+        preload="none" src={animation} onPlaying={(event) => {
+          event.currentTarget.playbackRate = 0.65;
+          setPlaying(true);
+        }} onError={() => { setPlaying(false); setMoving(false); }} />}
+      <svg className="orbit-lines" viewBox="0 0 840 440" fill="none">
+        <path d="M75 259C182 132 563 75 753 197M119 302C263 404 586 365 723 246M170 166C353 76 592 119 689 314" />
+        <circle cx="75" cy="259" r="3"/><circle cx="753" cy="197" r="3"/><circle cx="119" cy="302" r="2"/><circle cx="689" cy="314" r="2"/>
+      </svg>
+      {greetings.map(([label, language]) => <span className="orbital-greeting notranslate" lang={language} translate="no" key={language}>{label}</span>)}
+    </div>
+
+  </figure>;
 }

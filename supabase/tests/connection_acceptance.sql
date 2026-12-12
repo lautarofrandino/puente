@@ -24,6 +24,8 @@ select set_config('connection_test.code', public.connection_issue_invite(current
 select set_config('connection_test.memory', gen_random_uuid()::text, true);
 select public.connection_save_event(current_setting('connection_test.memory')::uuid, 'es', 'Hello', 'Hola',
   '[{"start_ms":0,"source":"Hello","translation":"Hola"}]'::jsonb, array[1000]);
+insert into public.puente_shared_memories(room_id, title, summary)
+  values (current_setting('connection_test.room')::uuid, 'Staging recap', 'A shared test summary.');
 insert into public.puente_room_messages(room_id, body) values (current_setting('connection_test.room')::uuid, 'Connection staging fixture');
 
 select set_config('request.jwt.claims', json_build_object('sub', current_setting('connection_test.outsider'), 'role', 'authenticated')::text, true);
@@ -31,7 +33,8 @@ do $$
 begin
   if exists (select 1 from public.puente_room_messages where room_id = current_setting('connection_test.room')::uuid)
     or exists (select 1 from public.puente_sessions where id = current_setting('connection_test.memory')::uuid)
-    or exists (select 1 from public.puente_segments where session_id = current_setting('connection_test.memory')::uuid) then
+    or exists (select 1 from public.puente_segments where session_id = current_setting('connection_test.memory')::uuid)
+    or exists (select 1 from public.puente_shared_memories where room_id = current_setting('connection_test.room')::uuid) then
     raise exception 'Cross-user RLS failed';
   end if;
 end;
@@ -44,8 +47,12 @@ begin
   if not exists (select 1 from public.puente_room_messages where room_id = current_setting('connection_test.room')::uuid) then
     raise exception 'Joined peer could not read the room';
   end if;
+  if not exists (select 1 from public.puente_shared_memories where room_id = current_setting('connection_test.room')::uuid) then
+    raise exception 'Joined peer could not read shared memory';
+  end if;
   perform public.connection_leave_room(current_setting('connection_test.room')::uuid);
-  if exists (select 1 from public.puente_room_messages where room_id = current_setting('connection_test.room')::uuid) then
+  if exists (select 1 from public.puente_room_messages where room_id = current_setting('connection_test.room')::uuid)
+    or exists (select 1 from public.puente_shared_memories where room_id = current_setting('connection_test.room')::uuid) then
     raise exception 'Former member retained access';
   end if;
 end;

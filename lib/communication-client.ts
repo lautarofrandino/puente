@@ -6,11 +6,13 @@ export type Timings = Record<string, number>;
 export class CommunicationError extends Error {
   readonly status: number;
   readonly diagnostic?: unknown;
+  readonly code?: string;
 
-  constructor(message: string, status: number, diagnostic?: unknown) {
+  constructor(message: string, status: number, diagnostic?: unknown, code?: string) {
     super(message);
     this.status = status;
     this.diagnostic = diagnostic;
+    this.code = code;
   }
 }
 
@@ -38,18 +40,19 @@ export async function communicationRequest(
   if (!response.ok) {
     const error = await response.json().catch(() => null);
     throw new CommunicationError(typeof error?.error === "string" ? error.error : "Communication failed.",
-      response.status, error?.diagnostic);
+      response.status, error?.diagnostic, typeof error?.code === "string" ? error.code : undefined);
   }
   return response;
 }
 
-export async function retryAudioRequest<T>(attempt: () => Promise<T>, signal: AbortSignal, delay = 350): Promise<T> {
+export async function retryAudioRequest<T>(attempt: () => Promise<T>, signal: AbortSignal, delay = 350, onRetry?: () => void): Promise<T> {
   signal.throwIfAborted();
   try { return await attempt(); }
   catch (error) {
     signal.throwIfAborted();
     if (!(error instanceof TypeError) &&
       !(error instanceof CommunicationError && [502, 503, 504].includes(error.status))) throw error;
+    onRetry?.();
     await new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => {
         signal.removeEventListener("abort", cancel);
@@ -67,14 +70,22 @@ export async function retryAudioRequest<T>(attempt: () => Promise<T>, signal: Ab
 }
 
 export async function audioSegment(audio: Blob, language: Language, token: TokenProvider, signal: AbortSignal,
-  purpose: "transcribe" | "translate" = "translate", sourceLanguage?: Language) {
+  purpose: "transcribe" | "translate" = "translate", sourceLanguage?: Language,
+  conversation?: { languages: [Language, Language]; targets: [Language, Language]; speaker?: 0 | 1 }, onRetry?: () => void) {
   const started = performance.now();
   const form = new FormData();
   form.set("audio", audio, "segment.wav");
   form.set("language", language);
   form.set("purpose", purpose);
+  if (conversation) {
+    form.set("firstLanguage", conversation.languages[0]);
+    form.set("secondLanguage", conversation.languages[1]);
+    form.set("firstTarget", conversation.targets[0]);
+    form.set("secondTarget", conversation.targets[1]);
+    if (conversation.speaker !== undefined) form.set("speaker", String(conversation.speaker));
+  }
   if (sourceLanguage) form.set("sourceLanguage", sourceLanguage);
-  const response = await retryAudioRequest(() => communicationRequest("/audio", form, token, signal), signal);
-  const result = await response.json() as { source: string; translation: string; sourceLanguage?: string | null };
+  const response = await retryAudioRequest(() => communicationRequest("/audio", form, token, signal), signal, 350, onRetry);
+  const result = await response.json() as { source: string; translation: string; sourceLanguage?: string | null; speaker?: 0 | 1 | null };
   return { ...result, timings: { ...readTimings(response.headers.get("Server-Timing")), segmentRoundTrip: performance.now() - started } };
 }

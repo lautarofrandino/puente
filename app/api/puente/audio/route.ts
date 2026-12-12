@@ -43,7 +43,15 @@ export async function POST(request: Request) {
       return json({ error: "Expected a short mono PCM WAV segment." }, { status: 400 });
     }
 
-    const { data: allowed, error } = await db.rpc("puente_consume_ai", { p_operation: "translate" });
+    const first = form?.get("firstLanguage");
+    const second = form?.get("secondLanguage");
+    const pair: [typeof language, typeof language] | undefined = isLanguage(first) && isLanguage(second) ? [first, second] : undefined;
+    const firstTarget = form?.get("firstTarget");
+    const secondTarget = form?.get("secondTarget");
+    const targets: typeof pair = isLanguage(firstTarget) && isLanguage(secondTarget) ? [firstTarget, secondTarget] : pair;
+    const selected = form?.get("speaker");
+    const speaker = selected === "0" ? 0 : selected === "1" ? 1 : undefined;
+    const { data: allowed, error } = await db.rpc("puente_consume_ai", { p_operation: pair ? "conversation_audio" : "translate" });
     if (error) throw new Error("Quota lookup failed");
     if (!allowed) return json({ error: "Audio translation rate limit reached." }, { status: 429 });
 
@@ -54,7 +62,8 @@ export async function POST(request: Request) {
     const source = await provider.transcribe(audio, signal, isLanguage(sourceOverride) ? sourceOverride : undefined);
     const transcribedMs = Math.round(performance.now() - started);
     const translated = source && form?.get("purpose") !== "transcribe"
-      ? await provider.detectAndTranslate(source, language, signal) : { translation: "", sourceLanguage: null };
+      ? pair && targets ? await provider.routeBilingual(source, pair, targets, signal, speaker) : await provider.detectAndTranslate(source, language, signal)
+      : { translation: "", sourceLanguage: null };
     const translatedMs = Math.max(0, Math.round(performance.now() - started) - transcribedMs);
     return json({ source, ...translated }, { headers: {
       "Cache-Control": "no-store",

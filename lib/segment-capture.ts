@@ -1,4 +1,5 @@
 import { monitorOriginal, openMicrophone } from "./audio-capture";
+import { PhraseBoundary } from "./phrase-boundary";
 import { VoiceActivity } from "./voice-activity";
 
 const secondsPerSegment = 10;
@@ -27,10 +28,10 @@ function wave(samples: Int16Array, sampleRate: number) {
 }
 
 export async function recordSegments(
-  upload: (audio: Blob, startMs: number) => Promise<void>,
+  upload: (audio: Blob, startMs: number, audioDurationMs: number) => Promise<void>,
   onError: (error: unknown) => void,
   signal: AbortSignal,
-  options?: { context?: AudioContext; level: (level: number) => void; skipSilence?: boolean; monitor?: boolean; deviceId?: string },
+  options?: { context?: AudioContext; level: (level: number) => void; skipSilence?: boolean; monitor?: boolean; deviceId?: string; phrases?: boolean },
 ) {
   const context = options?.context ?? new AudioContext({ sampleRate: 16_000 });
   let stream: MediaStream | undefined;
@@ -41,10 +42,15 @@ export async function recordSegments(
   let closed = false;
   let failed = false;
   let paused = false;
+  let hardwarePaused = false;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let queue = Promise.resolve();
   let pending = 0;
   const sampleRate = context.sampleRate;
   const activity = new VoiceActivity(sampleRate);
+  const phrase = options?.phrases ? new PhraseBoundary() : undefined;
+  const preRoll: Float32Array[] = [];
+  let preRollSamples = 0;
   const samples = new Int16Array(sampleRate * secondsPerSegment);
   let length = 0;
   let position = 0;
@@ -53,6 +59,8 @@ export async function recordSegments(
   function close() {
     if (closed) return;
     closed = true;
+    if (holdTimer) clearTimeout(holdTimer);
+    signal.removeEventListener("abort", close);
     if (processor) {
       processor.onaudioprocess = null;
       processor.disconnect();
@@ -72,6 +80,19 @@ export async function recordSegments(
     onError(error);
   }
 
+  function syncTracks() {
+    stream?.getAudioTracks().forEach((track) => { track.enabled = !paused && !hardwarePaused; });
+    if (paused || hardwarePaused) options?.level(0);
+  }
+
+  function append(frame: Float32Array) {
+    for (const sample of frame) {
+      if (length >= samples.length) break;
+      const clamped = Math.max(-1, Math.min(1, sample));
+      samples[length++] = Math.round(clamped * (clamped < 0 ? 32768 : 32767));
+    }
+  }
+
   function flush() {
     if (!length || failed || signal.aborted) return;
     const start = Math.round(position * 1000 / sampleRate);
@@ -86,9 +107,21 @@ export async function recordSegments(
     }
     const audio = wave(samples.subarray(0, count), sampleRate);
     pending++;
+    if (phrase && !closed) {
+      hardwarePaused = true;
+      syncTracks();
+    }
     queue = queue.then(async () => {
-      if (!signal.aborted && !failed) await upload(audio, start);
-    }).catch(fail).finally(() => { pending--; });
+      if (!signal.aborted && !failed) await upload(audio, start, count * 1000 / sampleRate);
+    }).catch(fail).finally(() => {
+      pending--;
+      if (phrase && !closed) {
+        holdTimer = setTimeout(() => {
+          hardwarePaused = false;
+          syncTracks();
+        }, 220);
+      }
+    });
   }
 
   signal.addEventListener("abort", close, { once: true });
@@ -106,15 +139,34 @@ export async function recordSegments(
       if (resumeTimeout) clearTimeout(resumeTimeout);
     }
     signal.throwIfAborted();
-    processor = context.createScriptProcessor(4096, 1, 1);
+    processor = context.createScriptProcessor(phrase ? 1024 : 4096, 1, 1);
     processor.onaudioprocess = (event) => {
-      if (paused) return;
+      if (paused || hardwarePaused || closed) return;
       const frame = event.inputBuffer.getChannelData(0);
       const now = performance.now();
       const level = activity.observe(frame);
       if (options && now - lastMeter > 100) {
         lastMeter = now;
         options.level(level);
+      }
+      if (phrase) {
+        const wasSpeaking = phrase.started;
+        const boundary = phrase.observe(level / 5, frame.length * 1000 / sampleRate);
+        if (boundary === "idle") {
+          preRoll.push(frame.slice());
+          preRollSamples += frame.length;
+          while (preRollSamples > sampleRate * .24) preRollSamples -= preRoll.shift()!.length;
+          return;
+        }
+        if (!wasSpeaking) {
+          for (const earlier of preRoll) append(earlier);
+          preRoll.length = 0;
+          preRollSamples = 0;
+        }
+        append(frame);
+        if (boundary === "flush") { phrase.reset(); flush(); }
+        if (boundary === "discard") { phrase.reset(); activity.take(); length = 0; }
+        return;
       }
       for (const sample of frame) {
         if (closed) break;
@@ -142,8 +194,7 @@ export async function recordSegments(
     },
     pause: (value: boolean) => {
       paused = value;
-      if (value) options?.level(0);
-      stream?.getAudioTracks().forEach((track) => { track.enabled = !value; });
+      syncTracks();
     },
   };
 }

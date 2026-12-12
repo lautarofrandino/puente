@@ -1,25 +1,47 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { supportedVoices, type Preferences } from "../lib/preferences";
+import TeamMemory from "./team-memory";
+import RemoteCallStage from "./remote-call-stage";
+import { invitationCode, roomErrorCode, type RoomPeer } from "../lib/remote-room";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { ArrowUpRight, Copy, Plus, Send, Users } from "lucide-react";
+import { ArrowUpRight, Copy, Mic, Plus, Search, Send, Share2, Users, Volume2 } from "lucide-react";
+import { describeBrowserVoice, describeVoiceError } from "../lib/voice-errors";
 import { enqueueVoice, stopPlayback, unlockPlayback } from "../lib/playback";
 import { audioSegment, CommunicationError } from "../lib/communication-client";
 import { recordSegments } from "../lib/segment-capture";
-import { languages, type Language } from "../lib/languages";
+import { isLanguage, languages, type Language } from "../lib/languages";
 
-type Room = { id: string; name: string; owner_id: string };
+type Room = { id: string; name: string; owner_id: string; expires_at?: string | null; created_at?: string };
 type RoomChannel = "general" | "voice";
-type Message = { id: string; sender_id: string; body: string; created_at: string; channel?: RoomChannel; speaker_name?: string };
+type Message = { id: string; sender_id: string; body: string; created_at: string; channel?: RoomChannel; speaker_name?: string; allow_memory?: boolean };
 type Task = { id: string; body: string; done: boolean; kind?: "task" | "idea"; is_decision?: boolean };
 type Translate = (en: string, es: string) => string;
 type Ask = <T>(operation: string, payload: object, signal?: AbortSignal) => Promise<T>;
 
-export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateRoom = false }: {
+export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onSave, privateRoom = false, preferredChannel = "general", connectionMode, onPrivateSave, guest = false }: {
   db: SupabaseClient; userId: string; ai: Ask; t: Translate; privateRoom?: boolean;
   defaultLanguage: Language;
+  preferences: Preferences;
+  preferredChannel?: RoomChannel;
+  guest?: boolean;
+  connectionMode?: "remote" | "messages";
+  onPrivateSave?: (roomId: string, language: Language, messages: { id: string; translation: string }[], snapshotId?: string) => Promise<void>;
   onSave: (roomId: string, language: Language, segments: { start_ms: number; source: string; translation: string }[]) => Promise<void>;
 }) {
+  const remote = privateRoom && connectionMode === "remote";
+  const [roomLoad, setRoomLoad] = useState<"loading" | "ready" | "error">("loading");
+  const [reloadRooms, setReloadRooms] = useState(0);
+  const remoteSnapshot = useRef<{ roomId: string; language: Language; id: string; sentCount: number; messages: Map<string, string> } | null>(null);
+  const [remoteSave, setRemoteSave] = useState<"idle" | "saved" | "pending" | "final-only">("idle");
+  const [chatOpen, setChatOpen] = useState(false);
+  const entryDialog = useRef<HTMLDialogElement>(null);
+  const micDialog = useRef<HTMLDialogElement>(null);
+  const [speaking, setSpeaking] = useState(false);
+  const speakingRef = useRef(false);
+  const lastVoice = useRef(0);
+  const [peer, setPeer] = useState<RoomPeer>();
   const [rooms, setRooms] = useState<Room[]>([]);
   const [room, setRoom] = useState<Room | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -27,7 +49,17 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
   const [supportsChannels, setSupportsChannels] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [preferredVoice, setPreferredVoice] = useState("");
+  const [preferredVoice, setPreferredVoice] = useState<string>(preferences.voice);
+  const [allowMemory, setAllowMemory] = useState(false);
+  const [memoryReady, setMemoryReady] = useState(false);
+  const [memoryConsent, setMemoryConsent] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [delivery, setDelivery] = useState<"idle" | "sending" | "stored" | "error">("idle");
+  const [receipts, setReceipts] = useState<Set<string>>(new Set());
+  const acknowledged = useRef(new Set<string>());
+  const [participants, setParticipants] = useState<string[]>([]);
+  const meter = useRef<HTMLMeterElement>(null);
+  const [voiceMetrics, setVoiceMetrics] = useState<Record<string, number>>({});
   const [online, setOnline] = useState<number | null>(null);
   const [voiceConsent, setVoiceConsent] = useState(false);
   const [voiceState, setVoiceState] = useState<"idle" | "opening" | "recording" | "processing">("idle");
@@ -36,6 +68,9 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
   const voiceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [name, setName] = useState("");
+  const [roomSettings, setRoomSettings] = useState(false);
+  const [entryMode, setEntryMode] = useState<"create" | "join" | null>(null);
+  const [searchRooms, setSearchRooms] = useState("");
   const [invite, setInvite] = useState("");
   const [issuedInvite, setIssuedInvite] = useState("");
   const [message, setMessage] = useState("");
@@ -44,10 +79,16 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
   const [ideaSupport, setIdeaSupport] = useState(false);
   const [decisionSupport, setDecisionSupport] = useState(false);
   const [asDecision, setAsDecision] = useState(false);
-  const [autoVoice, setAutoVoice] = useState(false);
+  const [autoVoice, setAutoVoice] = useState(preferences.autoplay);
+  const [playRate, setPlayRate] = useState(preferences.rate);
+  const [playVolume, setPlayVolume] = useState(1);
+  const [showVoiceCaptions, setShowVoiceCaptions] = useState(preferences.captions);
+  const playPreferences = useRef({ rate: preferences.rate, volume: 1 });
   const [translationRunning, setTranslationRunning] = useState(false);
-  const voiceEnabled = useRef(false);
+  const voiceEnabled = useRef(preferences.autoplay);
   const voiceBusy = useRef(false);
+  const trackPresence = useRef<((name: string, language: Language, speaking: boolean) => void) | null>(null);
+  const visibleName = useRef(displayName);
   const knownMessages = useRef<Set<string> | null>(null);
   const speakable = useRef(new Set<string>());
   const translationCall = useRef<AbortController | null>(null);
@@ -57,7 +98,10 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
   const [translationError, setTranslationError] = useState(false);
   const [notice, setNotice] = useState("");
   const [summary, setSummary] = useState("");
+  const [question, setQuestion] = useState("");
+  const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
+  const runningAction = useRef(false);
   const [connected, setConnected] = useState(false);
   const inviteParam = privateRoom ? "connect" : "room";
   const kind = privateRoom ? "connection" : "team";
@@ -65,28 +109,58 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
   const translate = useRef(ai);
   const translateLabel = useRef(t);
   const lastRun = useRef(0);
+  const presenceLanguage = useRef(language);
 
+  function roomFailure(error: { code?: string } | null, label: string) {
+    const code = roomErrorCode(error);
+    const hint = code === "42P01" || code === "PGRST205" ? t("Room tables unavailable.", "Las tablas de salas no están disponibles.")
+      : code === "42703" || code === "PGRST204" ? t("The temporary-room schema is incomplete.", "El esquema de salas temporales está incompleto.")
+      : code === "PGRST202" || code === "42883" ? t("A room function is missing.", "Falta una función de salas.")
+      : code === "42501" ? t("The database denied access.", "La base de datos denegó el acceso.")
+      : t("Check your Supabase connection.", "Revisá la conexión con Supabase.");
+    if (process.env.NODE_ENV === "development") console.warn("[Puente rooms]", { operation: label, code });
+    return `${hint}${code ? ` (${code})` : ""}`;
+  }
+
+  useEffect(() => {
+    const dialog = entryDialog.current;
+    if (remote && entryMode && !room && dialog && !dialog.open) dialog.showModal();
+    if ((!entryMode || room) && dialog?.open) dialog.close();
+  }, [entryMode, remote, room]);
+
+  useEffect(() => {
+    visibleName.current = displayName;
+    presenceLanguage.current = language;
+    trackPresence.current?.(displayName, language, speaking);
+  }, [displayName, language, speaking]);
   useEffect(() => { translate.current = ai; translateLabel.current = t; }, [ai, t]);
   useEffect(() => {
-    const auto = localStorage.getItem("puente-room-auto-voice") === "on";
-    voiceEnabled.current = auto;
-    setAutoVoice(auto);
-    setDisplayName(localStorage.getItem("puente-display-name") ?? "");
-    setPreferredVoice(localStorage.getItem("puente-voice-uri") ?? "");
-    setInvite(new URLSearchParams(location.search).get(inviteParam) ?? "");
+    setDisplayName(localStorage.getItem(privateRoom ? "puente-connect-display-name" : "puente-display-name") ?? "");
+    const code = new URLSearchParams(location.search).get(inviteParam);
+    if (code) { setInvite(code); if (privateRoom) setEntryMode("join"); }
+  }, [inviteParam, privateRoom]);
+
+  useEffect(() => {
     let mounted = true;
+    setRoomLoad("loading");
     async function listRooms() {
-      let result = await db.from("puente_rooms").select("id,name,owner_id").eq("kind", kind).order("created_at", { ascending: false });
+      let result = await db.from("puente_rooms").select(privateRoom ? "id,name,owner_id,expires_at,created_at" : "id,name,owner_id").eq("kind", kind).order("created_at", { ascending: false }).overrideTypes<Room[], { merge: false }>();
       if (!privateRoom && result.error?.code === "42703") {
-        result = await db.from("puente_rooms").select("id,name,owner_id").order("created_at", { ascending: false });
+        result = await db.from("puente_rooms").select("id,name,owner_id").order("created_at", { ascending: false }).overrideTypes<Room[], { merge: false }>();
       }
       if (!mounted) return;
-      if (result.error) setNotice(translateLabel.current("Could not load rooms. Check the Supabase migration.", "No se pudieron cargar las salas. Revisá la migración en Supabase."));
-      else setRooms(result.data ?? []);
+      if (result.error) {
+        setRoomLoad("error");
+        setNotice(roomFailure(result.error, "list"));
+      } else {
+        setNotice("");
+        setRoomLoad("ready");
+        setRooms(result.data ?? []);
+      }
     }
     void listRooms();
     return () => { mounted = false; };
-  }, [db, inviteParam, kind, privateRoom]);
+  }, [db, kind, privateRoom, reloadRooms]);
 
   useEffect(() => {
     const speech = window.speechSynthesis;
@@ -109,20 +183,34 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
     let mounted = true;
     const presence = db.channel(`puente-presence:${room.id}`, { config: { private: true, presence: { key: userId } } })
       .on("presence", { event: "sync" }, () => {
-        if (mounted) setOnline(Object.keys(presence.presenceState()).length);
+        if (!mounted) return;
+        const peers = presence.presenceState<RoomPeer>();
+        setOnline(Object.keys(peers).length);
+        const remoteState = Object.entries(peers).find(([key]) => key !== userId)?.[1];
+        if (privateRoom) setPeer(remoteState?.length ? {
+          name: remoteState.find((entry) => typeof entry.name === "string" && entry.name.trim())?.name?.slice(0, 40),
+          language: isLanguage(remoteState[0].language) ? remoteState[0].language : undefined,
+          speaking: remoteState.some((entry) => entry.speaking === true),
+        } : undefined);
+        if (privateRoom) setParticipants(Object.entries(peers).filter(([key]) => key !== userId)
+          .map(([, entries]) => (typeof entries[0]?.name === "string" ? entries[0].name.slice(0, 40) : "") ||
+            translateLabel.current("Other participant", "Otra persona")));
       }).subscribe((status) => {
         if (!mounted) return;
-        if (status === "SUBSCRIBED") void presence.track({ connected: true });
-        else setOnline(null);
+        if (status === "SUBSCRIBED") {
+          trackPresence.current = (name, language, speaking) => { void presence.track(privateRoom ? { name: name.trim(), language, speaking } : { connected: true }); };
+          trackPresence.current(visibleName.current, presenceLanguage.current, speakingRef.current);
+        } else { setOnline(null); setParticipants([]); setPeer(undefined); trackPresence.current = null; }
       });
-    return () => { mounted = false; void db.removeChannel(presence); };
-  }, [db, room, supportsChannels, userId]);
+    return () => { mounted = false; trackPresence.current = null; void db.removeChannel(presence); };
+  }, [db, room, supportsChannels, userId, privateRoom]);
 
   useEffect(() => {
     if (!room) return;
     let mounted = true;
     let request = 0;
     let ready = false;
+    let permissionCheckRunning = false;
     let live = false;
     let scheduled: ReturnType<typeof setTimeout> | undefined;
     function acceptMessages(rows: Message[]) {
@@ -144,10 +232,12 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
         .eq("room_id", room!.id).order("created_at").limit(100);
       const feedQuery = (columns: string) => db.from("puente_room_messages").select(columns)
         .eq("room_id", room!.id).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(50);
-      const [firstFeed, firstBoard] = await Promise.all([
-        feedQuery("id,sender_id,body,created_at,channel,speaker_name"),
-        boardQuery("id,body,done,kind,is_decision"),
+      const [extendedFeed, firstBoard] = await Promise.all([
+        feedQuery("id,sender_id,body,created_at,channel,speaker_name" + (privateRoom ? ",allow_memory" : "")),
+        privateRoom ? Promise.resolve({ data: [], error: null }) : boardQuery("id,body,done,kind,is_decision"),
       ]);
+      const firstFeed = privateRoom && extendedFeed.error?.code === "42703"
+        ? await feedQuery("id,sender_id,body,created_at,channel,speaker_name") : extendedFeed;
       const feed = firstFeed.error?.code === "42703" ? await feedQuery("id,sender_id,body,created_at") : firstFeed;
       const secondBoard = firstBoard.error?.code === "42703" ? await boardQuery("id,body,done,kind") : firstBoard;
       const hasIdeas = !secondBoard.error;
@@ -164,6 +254,7 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
         });
         ready = true;
         setSupportsChannels(!firstFeed.error);
+        if (privateRoom) setMemoryReady(!extendedFeed.error);
       }
       if (board.data) {
         setTasks(board.data as unknown as Task[]);
@@ -189,7 +280,25 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
         if (live && ready) schedule();
       });
     void refresh();
-    const poll = setInterval(() => { if (!live) void refresh(); }, 12_000);
+    const poll = setInterval(() => {
+      if (permissionCheckRunning) return;
+      permissionCheckRunning = true;
+      void db.rpc("puente_room_member", { p_room: room.id }).then(({ data, error }) => {
+        permissionCheckRunning = false;
+        if (!mounted) return;
+        if (!error && data === false) {
+          voiceAbort.current?.abort();
+          if (voiceTimer.current) clearTimeout(voiceTimer.current);
+          voiceStop.current = null;
+          voiceBusy.current = false;
+          setVoiceState("idle");
+          stopPlayback();
+          setRooms((entries) => entries.filter((entry) => entry.id !== room.id));
+          enter(null);
+          setNotice(translateLabel.current("You no longer have access to this room.", "Ya no tenés acceso a esta sala."));
+        } else if (!live) void refresh();
+      });
+    }, 12_000);
     return () => {
       mounted = false;
       refreshRoom.current = async () => {};
@@ -197,33 +306,66 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
       if (scheduled) clearTimeout(scheduled);
       void db.removeChannel(channel);
     };
-  }, [db, room, userId]);
+  }, [db, room, userId, privateRoom]);
 
-  const visibleMessages = messages.filter((entry) => (entry.channel ?? "general") === channel);
-  const matchingVoices = voices.filter((entry) => entry.lang.toLowerCase().split("-")[0] === language);
+  useEffect(() => {
+    if (!privateRoom || !room || !memoryReady || !messages.length) return;
+    let active = true;
+    let checking = false;
+    const incoming = messages.filter((item) => item.sender_id !== userId).map((item) => item.id);
+    const outgoing = messages.filter((item) => item.sender_id === userId).map((item) => item.id);
+    async function syncReceipts() {
+      if (checking) return;
+      checking = true;
+      try {
+        const pending = incoming.filter((id) => !acknowledged.current.has(id));
+        if (pending.length) {
+          const { error } = await db.rpc("puente_acknowledge_connection", { p_room: room!.id, p_ids: pending });
+          if (active && !error) for (const id of pending) acknowledged.current.add(id);
+        }
+        if (active && outgoing.length) {
+          const { data, error } = await db.from("puente_connection_receipts").select("message_id").in("message_id", outgoing);
+          if (active && !error) setReceipts(new Set(data.map((row) => row.message_id)));
+        }
+      } finally { checking = false; }
+    }
+    void syncReceipts();
+    const interval = setInterval(() => { if (!document.hidden) void syncReceipts(); }, 4000);
+    return () => { active = false; clearInterval(interval); };
+  }, [db, privateRoom, room, memoryReady, messages, userId]);
+
+  const visibleMessages = privateRoom ? messages : messages.filter((entry) => (entry.channel ?? "general") === (supportsChannels ? channel : "general"));
+  const renderedMessages = remote && !chatOpen ? visibleMessages.filter((entry) => entry.channel === "voice") : visibleMessages;
+  const authorizedMessages = privateRoom ? messages.filter((entry) => entry.allow_memory === true) : [];
+  const matchingVoices = voices.filter((entry) => entry.localService && entry.lang.toLowerCase().split("-")[0] === language);
   const pendingIds = visibleMessages.filter((entry) => entry.sender_id !== userId && !(entry.id in translations))
     .slice(-8).map((entry) => entry.id).join(",");
   const playbackChoice = useRef(preferredVoice);
   useEffect(() => { playbackChoice.current = preferredVoice; }, [preferredVoice]);
 
   useEffect(() => {
-    if (!room || !pendingIds || translationError || translationRunning) return;
+    if (!room || !pendingIds || translationError || translationRunning || (privateRoom && voiceState !== "idle")) return;
     const run = lastRun.current;
     const ids = pendingIds.split(",");
     const controller = new AbortController();
     translationCall.current = controller;
     setTranslationRunning(true);
+    const started = performance.now();
     void translate.current<{ translations: { id: string; text: string }[] }>("room_translate",
       { room: room.id, language, ids }, controller.signal).then(({ translations }) => {
         if (run !== lastRun.current || controller.signal.aborted) return;
+        if (privateRoom) setVoiceMetrics((current) => ({ ...current, messageTranslationRoundTrip: performance.now() - started }));
         const byId = Object.fromEntries(translations.map(({ id, text }) => [id, text]));
         setTranslations((current) => ({ ...current, ...Object.fromEntries(ids.map((id) => [id, byId[id] ?? ""])) }));
         for (const id of ids) {
           if (!speakable.current.delete(id) || !voiceEnabled.current || voiceBusy.current || !byId[id]) continue;
           enqueueVoice({
-            text: byId[id], language, voice: playbackChoice.current,
+            text: byId[id], language, voice: playbackChoice.current, ...playPreferences.current,
             token: async () => (await db.auth.getSession()).data.session?.access_token,
-            onError: () => setNotice(translateLabel.current("Could not play the translated voice.", "No se pudo reproducir la voz traducida.")),
+            onPlaying: privateRoom ? setPlaying : undefined,
+            onTiming: privateRoom ? (timings) => setVoiceMetrics((current) => ({ ...current, ...timings })) : undefined,
+            onFallback: (code) => setNotice(describeBrowserVoice(code, translateLabel.current)),
+            onError: (code) => setNotice(describeVoiceError(code, translateLabel.current)),
           });
         }
       }).catch(() => {
@@ -234,7 +376,46 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
           if (!controller.signal.aborted) setTranslationRunning(false);
         }
       });
-  }, [db, room, language, pendingIds, translationError, translationRunning]);
+  }, [db, room, language, pendingIds, translationError, translationRunning, privateRoom, voiceState]);
+
+  useEffect(() => {
+    if (!remote || !room || !memoryConsent || !memoryReady || !authorizedMessages.length) return;
+    let active = true;
+    const abort = new AbortController();
+    let snapshot = remoteSnapshot.current;
+    if (!snapshot || snapshot.roomId !== room.id || snapshot.language !== language) {
+      snapshot = { roomId: room.id, language, id: crypto.randomUUID(), sentCount: 0, messages: new Map() };
+      remoteSnapshot.current = snapshot;
+    }
+    const current = snapshot;
+    const pending = authorizedMessages.filter((item) => !current.messages.has(item.id)).slice(0, Math.max(0, 100 - current.messages.size));
+    const flush = async () => {
+      for (let index = 0; index < pending.length; index += 8) {
+        const batch = pending.slice(index, index + 8);
+        const missing = batch.filter((item) => !translations[item.id]);
+        const resolved = missing.length ? await translate.current<{ translations: { id: string; text: string }[] }>(
+          "room_translate", { room: room.id, language, ids: missing.map((item) => item.id) }, abort.signal) : { translations: [] };
+        if (!active) return;
+        const byId = new Map(resolved.translations.map(({ id, text }) => [id, text]));
+        for (const item of batch) {
+          const text = translations[item.id] || byId.get(item.id);
+          if (!text) throw new Error("Missing authorized translation.");
+          current.messages.set(item.id, text);
+        }
+      }
+      if (!active || current.messages.size <= current.sentCount) return;
+      const sentCount = current.messages.size;
+      const { error } = await db.rpc("puente_checkpoint_private_conversation", {
+        p_room: room.id, p_id: current.id, p_language: language,
+        p_messages: [...current.messages].slice(0, 100).map(([id, translation]) => ({ id, translation })),
+      }).abortSignal(abort.signal);
+      if (active && !error) current.sentCount = Math.max(current.sentCount, sentCount);
+      if (active) setRemoteSave(error?.code === "PGRST202" ? "final-only" : error ? "pending" : "saved");
+    };
+    const timer = setTimeout(() => { void flush().catch(() => { if (active) setRemoteSave("pending"); }); }, 250);
+    return () => { active = false; clearTimeout(timer); abort.abort(); };
+  // Track the source set via messages; authorizedMessages is derived during render.
+  }, [remote, room, memoryConsent, memoryReady, messages, language, translations, db]);
 
   function enter(next: Room | null) {
     lastRun.current++;
@@ -242,39 +423,79 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
     setTranslationRunning(false);
     knownMessages.current = null;
     speakable.current.clear();
+    remoteSnapshot.current = null;
+    setRemoteSave("idle");
     setRoom(next);
+    setChatOpen(false);
+    setPeer(undefined);
     setIssuedInvite("");
     setMessages([]);
-    setRoomChannel("general");
+    setRoomChannel(preferredChannel);
     setSupportsChannels(false);
     setOnline(null);
     setVoiceConsent(false);
+    setAllowMemory(false);
+    setMemoryReady(false);
+    setMemoryConsent(false);
+    setDelivery("idle");
+    setRoomSettings(false);
+    setReceipts(new Set());
+    acknowledged.current.clear();
+    setParticipants([]);
+    stopPlayback();
     setAsDecision(false);
     setTasks([]);
     setTranslations({});
     setTranslationError(false);
     setNotice("");
     setSummary("");
+    setQuestion("");
+    setAnswer("");
     setSuggestions([]);
     setConnected(false);
   }
 
   async function run(action: () => Promise<void>) {
+    if (runningAction.current) return;
+    runningAction.current = true;
     setBusy(true);
     setNotice("");
     try { await action(); }
     catch (error) { setNotice(error instanceof Error ? error.message : t("Please try again.", "Volvé a intentar.")); }
-    finally { setBusy(false); }
+    finally { runningAction.current = false; setBusy(false); }
   }
 
   async function sendMessage(body: string, destination: RoomChannel) {
     if (!room) return;
-    const payload: { room_id: string; body: string; channel?: RoomChannel; speaker_name?: string | null } = supportsChannels
+    const payload: { room_id: string; body: string; channel?: RoomChannel; speaker_name?: string | null; allow_memory?: boolean } = supportsChannels
       ? { room_id: room.id, body, channel: destination, speaker_name: displayName.trim() || null }
       : { room_id: room.id, body };
-    const { error } = await db.from("puente_room_messages").insert(payload);
-    if (error) throw new Error(t("Could not send your message.", "No se pudo enviar el mensaje."));
+    if (privateRoom && memoryReady) payload.allow_memory = allowMemory;
+    if (privateRoom) setDelivery("sending");
+    try {
+      const { error } = await db.from("puente_room_messages").insert(payload);
+      if (error) throw new Error(t("Could not send your message.", "No se pudo enviar el mensaje."));
+      if (privateRoom) setDelivery("stored");
+    } catch (error) {
+      if (privateRoom) setDelivery("error");
+      throw error;
+    }
     await refreshRoom.current();
+  }
+
+  function resetVoiceLevel() {
+    if (meter.current) meter.current.value = 0;
+    speakingRef.current = false;
+    setSpeaking(false);
+  }
+
+  function cancelVoice() {
+    voiceAbort.current?.abort();
+    if (voiceTimer.current) clearTimeout(voiceTimer.current);
+    voiceStop.current = null;
+    voiceBusy.current = false;
+    setVoiceState("idle");
+    resetVoiceLevel();
   }
 
   async function stopVoice() {
@@ -283,32 +504,40 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
     voiceStop.current = null;
     if (voiceTimer.current) clearTimeout(voiceTimer.current);
     setVoiceState("processing");
+    resetVoiceLevel();
     try { await end(); } finally {
       voiceAbort.current?.abort();
       setVoiceState("idle");
       voiceBusy.current = false;
-      setVoiceConsent(false);
+      if (!remote) setVoiceConsent(false);
     }
   }
 
-  async function startVoice() {
-    if (!voiceConsent || !supportsChannels || voiceState !== "idle") return;
+  async function startVoice(authorized = voiceConsent) {
+    if (!authorized || !supportsChannels || voiceState !== "idle") return;
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext) {
       setNotice(t("Microphone is unavailable in this browser.", "El micrófono no está disponible en este navegador."));
       return;
     }
     stopPlayback();
+    if (privateRoom) void unlockPlayback().catch(() => {});
+    const started = performance.now();
+    if (voiceBusy.current) return;
     voiceBusy.current = true;
+    let spoke = false;
     const controller = new AbortController();
     voiceAbort.current = controller;
     setVoiceState("opening");
     setNotice("");
     try {
       const capture = await recordSegments(async (audio) => {
+        spoke = true;
         let source: string;
         try {
-          ({ source } = await audioSegment(audio, language,
-            async () => (await db.auth.getSession()).data.session?.access_token, controller.signal, "transcribe"));
+          const result = await audioSegment(audio, language,
+            async () => (await db.auth.getSession()).data.session?.access_token, controller.signal, "transcribe", preferences.source === "auto" ? undefined : preferences.source);
+          source = result.source;
+          if (privateRoom && !controller.signal.aborted) setVoiceMetrics({ captureAndTranscription: performance.now() - started, ...result.timings });
         } catch (error) {
           if (controller.signal.aborted) throw error;
           throw new Error(error instanceof CommunicationError && error.status === 429
@@ -322,8 +551,19 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
           setNotice(error instanceof Error ? error.message : t("Could not process audio.", "No se pudo procesar el audio."));
           void stopVoice();
         }
-      }, controller.signal);
-      voiceStop.current = capture.stop;
+      }, controller.signal, { deviceId: preferences.microphoneId, skipSilence: privateRoom, level: (level) => {
+        if (meter.current) meter.current.value = level;
+        if (!remote) return;
+        const now = performance.now();
+        if (level > .08) lastVoice.current = now;
+        const active = now - lastVoice.current < 320;
+        if (active !== speakingRef.current) { speakingRef.current = active; setSpeaking(active); }
+      } });
+      if (controller.signal.aborted) return;
+      voiceStop.current = async () => {
+        await capture.stop();
+        if (privateRoom && !spoke && !controller.signal.aborted) setNotice(t("No speech detected. Try again.", "No se detectó voz. Volvé a intentar."));
+      };
       voiceTimer.current = setTimeout(() => void stopVoice(), 8000);
       setVoiceState("recording");
     } catch (error) {
@@ -338,30 +578,108 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
 
   async function open(create: boolean) {
     await run(async () => {
-      const code = invite.trim();
-      if (!create && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(code)) {
-        throw new Error(t("Enter a valid room code.", "Ingresá un código válido."));
+      const code = privateRoom ? invitationCode(invite) : invitationCode(invite.trim());
+      if (!create && !code) throw new Error(t("Enter a valid invitation link or code.", "Ingresá un enlace o código de invitación válido."));
+      let roomId: string;
+      let newCode: string | undefined;
+      if (privateRoom && create) {
+        const { data, error } = await db.rpc("puente_create_temporary_connection", { p_name: name.trim() });
+        if (data?.limited) throw new Error(t("Conversation limit reached. Try again later.", "Alcanzaste el límite de conversaciones. Volvé a intentar más tarde."));
+        if (error) throw new Error(roomFailure(error, "create"));
+        if (typeof data?.room !== "string" || typeof data?.code !== "string") throw new Error(t("Could not create a conversation.", "No se pudo crear la conversación."));
+        roomId = data.room;
+        newCode = data.code;
+      } else if (privateRoom) {
+        const result = await db.rpc("puente_join_temporary_connection", { p_code: code });
+        // Verified accounts can still join the older persistent conversations.
+        const joined = !result.data && !guest ? await db.rpc("connection_join_room", { p_code: code, p_kind: kind }) : result;
+        if (joined.error) throw new Error(roomFailure(joined.error, "join"));
+        if (typeof joined.data !== "string") throw new Error(t("This invitation is unavailable, expired, or the conversation is full.", "La invitación venció, la conversación está completa o el enlace no está disponible."));
+        roomId = joined.data;
+      } else {
+        const result = create ? await db.rpc("puente_create_room", { p_name: name })
+          : await db.rpc("connection_join_room", { p_code: code, p_kind: kind });
+        if (result.error || typeof result.data !== "string") throw new Error(t("Could not open this room. Check the invite code or Supabase migration.", "No se pudo abrir la sala. Revisá el código o la migración de Supabase."));
+        roomId = result.data;
       }
-      const result = create
-        ? await db.rpc(privateRoom ? "puente_create_connection" : "puente_create_room", { p_name: name })
-        : await db.rpc("connection_join_room", { p_code: code, p_kind: kind });
-      if (result.error) throw new Error(result.error.message.includes("two participants")
-        ? t("This conversation already has two participants.", "Esta conversación ya tiene dos participantes.")
-        : t("Could not open this room. Check the invite code or the Supabase migration.", "No se pudo abrir la sala. Revisá el código o la migración de Supabase."));
-      const query = () => db.from("puente_rooms").select("id,name,owner_id").eq("id", result.data);
-      let roomResult = await query().eq("kind", kind).single();
-      if (!privateRoom && roomResult.error?.code === "42703") roomResult = await query().single();
-      if (roomResult.error) throw new Error(t("This invite belongs to a different room type.", "Esta invitación pertenece a otro tipo de sala."));
+      const query = () => db.from("puente_rooms").select(privateRoom ? "id,name,owner_id,expires_at,created_at" : "id,name,owner_id").eq("id", roomId);
+      let roomResult = await query().eq("kind", kind).single().overrideTypes<Room, { merge: false }>();
+      if (!privateRoom && roomResult.error?.code === "42703") roomResult = await query().single().overrideTypes<Room, { merge: false }>();
+      if (roomResult.error) throw new Error(roomFailure(roomResult.error, "open"));
       const data = roomResult.data;
       setRooms((current) => [data, ...current.filter((entry) => entry.id !== data.id)]);
       setName("");
       enter(data);
+      if (remote) setEntryMode(null);
+      if (newCode) setIssuedInvite(newCode);
+      if (privateRoom && !create) {
+        const url = new URL(location.href);
+        if (url.searchParams.has("connect")) {
+          url.searchParams.delete("connect");
+          url.searchParams.delete("mode");
+          history.replaceState(history.state, "", url);
+        }
+        setInvite("");
+        setEntryMode(null);
+      }
     });
   }
 
   const heading = privateRoom ? t("Private conversation", "Conversación privada") : t("Build together", "Construí en equipo");
-  return <div className="stack">
-    {!room ? <>
+  const roomMatches = rooms.filter((entry) => entry.name.toLocaleLowerCase().includes(searchRooms.trim().toLocaleLowerCase()));
+  const invitationLink = (code: string) => {
+    const link = new URL(privateRoom ? "/connect" : "/build", location.origin);
+    link.searchParams.set(inviteParam, code);
+    if (privateRoom && connectionMode === "messages") link.searchParams.set("mode", "messages");
+    return link.toString();
+  };
+  const privateEntry = entryMode && <form className={remote ? "stack remote-entry-form" : "surface stack connect-entry-form"} onSubmit={(event) => { event.preventDefault(); void open(entryMode === "create"); }}>
+    {entryMode === "create"
+      ? <label>{t("Conversation name", "Nombre de la conversación")}<input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required /></label>
+      : <label>{t("Invitation link or code", "Enlace o código de invitación")}<input value={invite} onChange={(event) => setInvite(event.target.value)} maxLength={500} required /></label>}
+    <label>{t("Your name", "Tu nombre")}<input value={displayName} onChange={(event) => {
+      setDisplayName(event.target.value);
+      localStorage.setItem("puente-connect-display-name", event.target.value);
+    }} maxLength={40} placeholder={t("Guest", "Invitado")} /></label>
+    {remote && <>
+      <label>{t("Receive in", "Recibir en")}<select value={language} onChange={(event) => setLanguage(event.target.value as Language)}>
+        {Object.entries(languages).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+      </select></label>
+      <label>{t("Voice", "Voz")}<select value={preferredVoice} onChange={(event) => setPreferredVoice(event.target.value)}>
+        {supportedVoices.map((voice) => <option key={voice} value={`openai:${voice}`}>{voice}</option>)}
+      </select></label>
+    </>}
+    <div className="actions">
+      {remote && <button type="button" className="quiet" disabled={busy} onClick={() => setEntryMode(null)}>{t("Cancel", "Cancelar")}</button>}
+      <button className="primary" disabled={busy || !(entryMode === "create" ? name : invite).trim()}>
+        {busy ? t("Opening…", "Abriendo…") : entryMode === "create" ? t("Create and get link", "Crear y obtener enlace") : t("Join", "Unirme")}
+      </button>
+    </div>
+    {remote && notice && <p role="status" className="notice">{notice}</p>}
+  </form>;
+
+  return <div className={remote ? "stack connect-room remote-workspace" : privateRoom ? "stack connect-room" : "stack"}>
+    {!room ? privateRoom ? <section className="connect-remote-entry stack">
+      <div className="connect-intro"><h1>{connectionMode === "messages" ? t("Messages", "Mensajes") : t("Connect remotely", "Conectar a distancia")}</h1>
+        {!remote && <p>{t("A private space for two. New conversations expire after 24 hours.", "Un espacio privado para dos. Las conversaciones nuevas vencen a las 24 horas.")}</p>}</div>
+      <div className="connect-room-actions">
+        <button className="primary" aria-expanded={entryMode === "create"} onClick={() => setEntryMode(entryMode === "create" ? null : "create")}><Plus size={18} />{remote ? t("New conversation", "Nueva conversación") : t("Create conversation", "Crear conversación")}</button>
+        <button aria-expanded={entryMode === "join"} onClick={() => setEntryMode(entryMode === "join" ? null : "join")}><ArrowUpRight size={18} />{t("Join conversation", "Unirme a una conversación")}</button>
+      </div>
+      {remote ? <dialog className="connect-dialog remote-dialog" ref={entryDialog} onClose={() => setEntryMode(null)} onCancel={(event) => { if (busy) event.preventDefault(); }}
+        aria-labelledby="remote-entry-title">
+        <h2 id="remote-entry-title">{entryMode === "create" ? t("New conversation", "Nueva conversación") : t("Join conversation", "Unirme a una conversación")}</h2>
+        {privateEntry}
+      </dialog> : privateEntry}
+      <section className="connect-inbox stack">
+        <h2>{remote ? t("Recent conversations", "Conversaciones recientes") : t("Your conversations", "Tus conversaciones")}</h2>
+        {roomLoad === "loading" && <p role="status" className="muted">{t("Loading conversations…", "Cargando conversaciones…")}</p>}
+        {roomLoad === "error" && <div><button className="quiet" onClick={() => setReloadRooms((value) => value + 1)}>{t("Retry loading", "Volver a cargar")}</button></div>}
+        {rooms.length > 0 && <label className="connect-search"><Search size={17} aria-hidden="true" /><input aria-label={t("Search conversations", "Buscar conversaciones")} placeholder={t("Search conversations", "Buscar conversaciones")} value={searchRooms} onChange={(event) => setSearchRooms(event.target.value)} /></label>}
+        {roomMatches.length ? roomMatches.map((entry) => <button className="connect-conversation-row" key={entry.id} disabled={busy} onClick={() => enter(entry)}>
+          <span>{entry.name}{remote && entry.created_at && <small> · {new Date(entry.created_at).toLocaleDateString()}</small>}</span><ArrowUpRight size={16} /></button>) : roomLoad === "ready" && <p className="muted">{searchRooms ? t("No matching conversations.", "No hay conversaciones que coincidan.") : t("Your conversations will appear here when you create or join one.", "Tus conversaciones van a aparecer acá cuando crees una o te unas.")}</p>}
+      </section>
+    </section> : <>
       <div className="section-title"><Users size={22} /><h2>{heading}</h2></div>
       <div className="team-grid">
         <form className="surface stack" onSubmit={(event) => { event.preventDefault(); void open(true); }}>
@@ -380,22 +698,24 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
       </div>}
     </> : <>
       <div className="section-title team-heading">
-        <div><button disabled={busy || voiceState !== "idle"} onClick={() => enter(null)}>{t("All rooms", "Todas las salas")}</button><h2>{room.name}</h2></div>
+        <div>{!remote && <button disabled={busy || voiceState !== "idle"} onClick={() => enter(null)}>{privateRoom ? t("End and go back", "Finalizar y volver") : t("All rooms", "Todas las salas")}</button>}<h2>{room.name}</h2></div>
         {room.owner_id === userId ? <div className="actions">
           <button disabled={busy} onClick={() => void run(async () => {
-            const { data, error } = await db.rpc("connection_issue_invite", { p_room: room.id });
+            const { data, error } = room.expires_at ? await db.rpc("puente_manage_temporary_invite", { p_room: room.id, p_issue: true }) : await db.rpc("connection_issue_invite", { p_room: room.id });
             if (error || typeof data !== "string") throw new Error(t("Could not create an expiring invitation. Check the migration.", "No se pudo crear la invitación con vencimiento. Revisá la migración."));
             setIssuedInvite(data);
-            setNotice(t("Invite created. It expires in 24 hours.", "Invitación creada. Vence en 24 horas."));
+            setNotice(room.expires_at ? t("The link expires with the conversation.", "El enlace vence con la conversación.") : t("Invite created. It expires in 24 hours.", "Invitación creada. Vence en 24 horas."));
           })}>{t("New invite", "Nueva invitación")}</button>
+          {remote && issuedInvite && typeof navigator !== "undefined" && "share" in navigator && <button disabled={busy} onClick={() => void run(async () => {
+            try { await navigator.share({ title: room.name, url: invitationLink(issuedInvite) }); }
+            catch (error) { if (!(error instanceof DOMException) || error.name !== "AbortError") throw error; }
+          })}><Share2 size={16} />{t("Share", "Compartir")}</button>}
           {issuedInvite && <button disabled={busy} onClick={() => void run(async () => {
-            const link = new URL(location.pathname, location.origin);
-            link.searchParams.set(inviteParam, issuedInvite);
-            await navigator.clipboard.writeText(link.toString());
+            await navigator.clipboard.writeText(invitationLink(issuedInvite));
             setNotice(t("Invite link copied.", "Enlace de invitación copiado."));
           })}><Copy size={16} />{t("Copy invite", "Copiar invitación")}</button>}
           <button disabled={busy} onClick={() => void run(async () => {
-            const { error } = await db.rpc("connection_revoke_invites", { p_room: room.id });
+            const { error } = room.expires_at ? await db.rpc("puente_manage_temporary_invite", { p_room: room.id, p_issue: false }) : await db.rpc("connection_revoke_invites", { p_room: room.id });
             if (error) throw error;
             setIssuedInvite("");
             setNotice(t("Invites revoked.", "Invitaciones revocadas."));
@@ -408,21 +728,82 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
           enter(null);
         })}>{t("Leave room", "Salir de la sala")}</button>}
       </div>
+      {remote && <>
+        <RemoteCallStage key={room.id} self={{ name: displayName, language, speaking }} peer={peer} connected={connected}
+          presenceReady={online !== null} voiceState={voiceState} autoplay={autoVoice} captions={showVoiceCaptions} chat={chatOpen} settings={roomSettings} t={t}
+          microphone={() => {
+            if (voiceState === "recording") { void stopVoice(); return; }
+            if (voiceState === "opening") { cancelVoice(); return; }
+            if (!supportsChannels) { setNotice(t("Voice turns require the room audio migration.", "Los turnos de voz requieren la migración de audio de salas.")); return; }
+            if (voiceConsent) void startVoice();
+            else micDialog.current?.showModal();
+          }}
+          toggleAutoplay={() => {
+            if (!autoVoice) void unlockPlayback().catch(() => {});
+            else stopPlayback();
+            voiceEnabled.current = !autoVoice;
+            setAutoVoice(!autoVoice);
+          }}
+          toggleCaptions={() => setShowVoiceCaptions(!showVoiceCaptions)} toggleChat={() => setChatOpen(!chatOpen)}
+          toggleSettings={() => setRoomSettings(!roomSettings)}
+          end={() => {
+            cancelVoice();
+            const snapshot = remoteSnapshot.current;
+            if (!memoryConsent || !onPrivateSave || !authorizedMessages.length) { enter(null); return; }
+            void run(async () => {
+              const entries = new Map(snapshot?.language === language ? snapshot.messages : []);
+              const missing = authorizedMessages.filter((entry) => !entries.has(entry.id)).slice(0, Math.max(0, 100 - entries.size));
+              for (let index = 0; index < missing.length; index += 8) {
+                const batch = missing.slice(index, index + 8);
+                const ids = batch.filter(({ id }) => !translations[id]).map(({ id }) => id);
+                const response = ids.length ? await ai<{ translations: { id: string; text: string }[] }>("room_translate", { room: room.id, language, ids }) : { translations: [] };
+                const returned = new Map(response.translations.map(({ id, text }) => [id, text]));
+                for (const { id } of batch) {
+                  const translated = translations[id] || returned.get(id);
+                  if (!translated) throw new Error(t("Translation is pending. Try ending again.", "La traducción sigue pendiente. Volvé a finalizar."));
+                  entries.set(id, translated);
+                }
+              }
+              const checkpointId = snapshot?.language === language && remoteSave !== "final-only" ? snapshot.id : undefined;
+              await onPrivateSave(room.id, language, [...entries].slice(0, checkpointId ? 100 : 50).map(([id, translation]) => ({ id, translation })), checkpointId);
+            });
+          }} />
+        <dialog ref={micDialog} className="connect-dialog remote-dialog" aria-labelledby="remote-mic-title">
+          <h2 id="remote-mic-title">{t("Enable microphone?", "¿Activar micrófono?")}</h2>
+          <p>{t("PUENTE sends this turn for transcription and shares its text with the other participant.", "PUENTE envía este turno para transcribirlo y comparte el texto con la otra persona.")}</p>
+          <div className="actions"><button onClick={() => micDialog.current?.close()}>{t("Cancel", "Cancelar")}</button>
+            <button className="primary" onClick={() => { micDialog.current?.close(); setVoiceConsent(true); void startVoice(true); }}>
+              {t("Allow and speak", "Permitir y hablar")}
+            </button></div>
+        </dialog>
+        {playing && <div className="remote-stop"><button className="quiet" onClick={stopPlayback}>{t("Stop audio", "Detener audio")}</button></div>}
+      </>}
       <div className={privateRoom ? "team-grid team-grid--private" : "team-grid"}>
         <section className="surface stack">
-          <div className="section-title"><h3>{t("Messages", "Mensajes")}</h3><small role="status">{online !== null
+          {!remote && <div className="section-title"><h3>{t("Messages", "Mensajes")}</h3><small role="status">{online !== null
             ? t(`${online} online`, `${online} en línea`)
-            : connected ? t("Messages synchronized", "Mensajes sincronizados") : t("Syncing periodically", "Sincronización periódica")}</small></div>
-          {supportsChannels && <>
-            <div className="actions" aria-label={t("Room channels", "Canales de la sala")}>
+            : connected ? t("Messages synchronized", "Mensajes sincronizados") : privateRoom ? t("Reconnecting · checking for new messages", "Reconectando · buscando mensajes nuevos") : t("Syncing periodically", "Sincronización periódica")}</small></div>}
+          {privateRoom && !remote && <div className="stack">
+            {room.expires_at && <small>{t("Expires", "Vence")} · {new Date(room.expires_at).toLocaleString()}</small>}
+            <p>{connectionMode === "remote" ? t("Voice turns and chat", "Turnos de voz y chat") : t("Private texts and voice notes", "Textos privados y notas de voz")}</p>
+            <p role="status">{participants.length ? participants.join(", ") : online === null
+              ? t("Connecting presence…", "Conectando presencia…") : t("Waiting for the other person", "Esperando a la otra persona")}</p>
+            <div className="actions">
+              {playing && <button onClick={stopPlayback}>{t("Stop audio", "Detener audio")}</button>}
+              <button className="quiet" aria-expanded={roomSettings} onClick={() => setRoomSettings(!roomSettings)}><Volume2 size={17} />{t("Audio and language", "Audio e idioma")}</button>
+            </div>
+          </div>}
+          {supportsChannels && (!privateRoom || roomSettings) && <>
+            {!privateRoom && <div className="actions" aria-label={t("Room channels", "Canales de la sala")}>
               <button aria-pressed={channel === "general"} disabled={voiceState !== "idle"} onClick={() => setRoomChannel("general")}># {t("General", "General")}</button>
               <button aria-pressed={channel === "voice"} onClick={() => setRoomChannel("voice")}># {t("Voice messages", "Mensajes de voz")}</button>
-            </div>
+            </div>}
             <label>{t("Display name", "Nombre visible")}<input value={displayName} maxLength={40} onChange={(event) => {
               setDisplayName(event.target.value);
-              localStorage.setItem("puente-display-name", event.target.value);
+              localStorage.setItem(privateRoom ? "puente-connect-display-name" : "puente-display-name", event.target.value);
             }} /></label>
           </>}
+          {(!privateRoom || roomSettings) && <div className="stack">
           <label>{t("Read messages in", "Leé mensajes en")}<select value={language} onChange={(event) => {
             lastRun.current++;
             translationCall.current?.abort();
@@ -438,38 +819,59 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
             const enabled = event.target.checked;
             voiceEnabled.current = enabled;
             setAutoVoice(enabled);
-            localStorage.setItem("puente-room-auto-voice", enabled ? "on" : "off");
             if (enabled) void unlockPlayback().catch(() => {});
             else stopPlayback();
           }} />{t("Play new translated messages automatically · AI voice", "Reproducir mensajes nuevos traducidos · voz de IA")}</label>
-          {translationRunning && <p className="muted" role="status">{t("Translating messages…", "Traduciendo mensajes…")}</p>}
           <label>{t("Playback voice", "Voz de reproducción")}<select value={preferredVoice.startsWith("openai:") || matchingVoices.some((entry) => entry.voiceURI === preferredVoice) ? preferredVoice : ""} onChange={(event) => {
             setPreferredVoice(event.target.value);
-            localStorage.setItem("puente-voice-uri", event.target.value);
           }}>
             <option value="">{t("Automatic", "Automática")}</option>
-            {["coral", "alloy", "marin", "cedar"].map((voice) => <option key={voice} value={`openai:${voice}`}>{voice}</option>)}
+            {supportedVoices.map((voice) => <option key={voice} value={`openai:${voice}`}>{voice}</option>)}
             {matchingVoices.map((entry) => <option value={entry.voiceURI} key={entry.voiceURI}>{entry.name}</option>)}
           </select></label>
+          <details><summary>{t("Playback preferences", "Preferencias de reproducción")}</summary>
+            <div className="stack">
+              <label>{t("Speech speed", "Velocidad de voz")} · {playRate.toFixed(1)}×<input type="range" min=".7" max="1.4" step=".1" value={playRate} onChange={(event) => {
+                const rate = +event.target.value;
+                playPreferences.current.rate = rate;
+                setPlayRate(rate);
+              }} /></label>
+              <label>{t("Voice volume", "Volumen de voz")} · {Math.round(playVolume * 100)}%<input type="range" min="0" max="1" step=".05" value={playVolume} onChange={(event) => {
+                const volume = +event.target.value;
+                playPreferences.current.volume = volume;
+                setPlayVolume(volume);
+              }} /></label>
+              <label className="check"><input type="checkbox" checked={showVoiceCaptions} onChange={(event) => setShowVoiceCaptions(event.target.checked)} />{t("Show voice-turn captions", "Mostrar subtítulos de los turnos de voz")}</label>
+            </div>
+          </details>
+          </div>}
+          {translationRunning && <p className="muted" role="status">{t("Translating messages…", "Traduciendo mensajes…")}</p>}
           <div className="room-messages">
-            {visibleMessages.length === 0 && <p className="muted">{t("Start the conversation.", "Empezá la conversación.")}</p>}
-            {visibleMessages.map((entry) => <div key={entry.id} className="message-bubble">
-              <small>{entry.sender_id === userId ? t("You", "Vos") : entry.speaker_name || t("Teammate", "Integrante")} · {new Date(entry.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>
-              <p>{translations[entry.id] || entry.body}</p>
-              {translations[entry.id] && <button className="quiet" aria-label={t("Play translated message", "Escuchar mensaje traducido")} onClick={() => {
+            {renderedMessages.length === 0 && <p className="muted">{remote && !chatOpen ? t("Voice turns appear here.", "Los turnos de voz aparecen acá.") : t("Start the conversation.", "Empezá la conversación.")}</p>}
+            {renderedMessages.map((entry) => <div key={entry.id} className="message-bubble" data-mine={entry.sender_id === userId}>
+              <small>{entry.sender_id === userId ? t("You", "Vos") : entry.speaker_name || (privateRoom ? t("Other participant", "Otra persona") : t("Teammate", "Integrante"))}{privateRoom && entry.channel === "voice" ? (remote ? t(" · Voice turn", " · Turno de voz") : t(" · Voice note", " · Nota de voz")) : ""} · {new Date(entry.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>
+              {privateRoom && entry.sender_id === userId && <small>{receipts.has(entry.id)
+                ? t("Delivered to the other device", "Entregado al otro dispositivo") : t("Saved", "Guardado")}</small>}
+              {(entry.channel !== "voice" || showVoiceCaptions) && <p className={remote && entry.channel === "voice" ? "remote-translation" : undefined}
+                lang={translations[entry.id] ? language : undefined}>{translations[entry.id] || (remote && entry.sender_id !== userId && !translationError
+                  ? t("Translation pending…", "Traducción pendiente…") : entry.body)}</p>}
+              {translations[entry.id] && <button className="quiet" disabled={privateRoom && voiceState !== "idle"} aria-label={t("Play translated message", "Escuchar mensaje traducido")} onClick={() => {
                 stopPlayback();
                 void unlockPlayback().catch(() => {});
-                enqueueVoice({ text: translations[entry.id], language, voice: preferredVoice,
+                enqueueVoice({ text: translations[entry.id], language, voice: preferredVoice, ...playPreferences.current,
                   token: async () => (await db.auth.getSession()).data.session?.access_token,
-                  onError: () => setNotice(t("Could not play the translation.", "No se pudo reproducir la traducción.")),
+                  onPlaying: privateRoom ? setPlaying : undefined,
+                  onTiming: privateRoom ? (timings) => setVoiceMetrics((current) => ({ ...current, ...timings })) : undefined,
+                  onFallback: (code) => setNotice(describeBrowserVoice(code, t)),
+                  onError: (code) => setNotice(describeVoiceError(code, t)),
                 });
               }}>
                 {t("Play", "Escuchar")}
               </button>}
-              {translations[entry.id] && translations[entry.id] !== entry.body && <details><summary>{t("Original", "Original")}</summary><p>{entry.body}</p></details>}
+              {(entry.channel !== "voice" || showVoiceCaptions) && (remote && entry.sender_id !== userId || translations[entry.id] && translations[entry.id] !== entry.body) && <details><summary>{t("Original", "Original")}</summary><p>{entry.body}</p></details>}
             </div>)}
           </div>
-          {messages.length > 0 && <div><button disabled={busy} onClick={() => void run(async () => {
+          {!privateRoom && messages.length > 0 && <div><button disabled={busy} onClick={() => void run(async () => {
             const resolved = { ...translations };
             const missing = messages.filter((entry) => !resolved[entry.id]);
             for (let index = 0; index < missing.length; index += 8) {
@@ -485,28 +887,65 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
             })));
           })}>{t("Save recent messages to Memory", "Guardar mensajes recientes en Memoria")}</button></div>}
           {translationError && <button onClick={() => setTranslationError(false)}>{t("Retry translation", "Reintentar traducción")}</button>}
-          {supportsChannels && channel === "voice" && <div className="stack">
+          {privateRoom && memoryReady && <label className="check"><input type="checkbox" checked={allowMemory} disabled={voiceState !== "idle" || busy} onChange={(event) => setAllowMemory(event.target.checked)} />{t("Allow this conversation's participants to save my next messages in their Memory.", "Permitir que los participantes guarden mis próximos mensajes en su Memoria.")}</label>}
+          {!remote && supportsChannels && (privateRoom || channel === "voice") && <div className="stack">
+            {privateRoom && <meter ref={meter} min={0} max={1} value={0} aria-label={t("Microphone level", "Nivel del micrófono")} />}
             <label className="check"><input type="checkbox" checked={voiceConsent} disabled={voiceState !== "idle"} onChange={(event) => setVoiceConsent(event.target.checked)} />
               {t("Send my recording to OpenAI for transcription and share the text in this room.", "Enviar mi grabación a OpenAI para transcribirla y compartir el texto en esta sala.")}</label>
             <div className="actions">
-              {voiceState === "idle" && <button disabled={!voiceConsent || busy} onClick={() => void startVoice()}>{t("Record voice message", "Grabar mensaje de voz")}</button>}
+              {voiceState === "idle" && <button disabled={!voiceConsent || busy} onClick={() => void startVoice()}><Mic size={17} />{t("Record voice message", "Grabar mensaje de voz")}</button>}
               {voiceState === "opening" && <button onClick={() => voiceAbort.current?.abort()}>{t("Cancel", "Cancelar")}</button>}
               {voiceState === "recording" && <button onClick={() => void stopVoice()}>{t("Stop and send", "Detener y enviar")}</button>}
+              {privateRoom && voiceState === "recording" && <button onClick={() => {
+                voiceAbort.current?.abort();
+                if (voiceTimer.current) clearTimeout(voiceTimer.current);
+                voiceStop.current = null;
+                voiceBusy.current = false;
+                setVoiceState("idle");
+              }}>{t("Discard recording", "Descartar grabación")}</button>}
               <span role="status">{voiceState === "opening" ? t("Opening microphone…", "Abriendo micrófono…")
                 : voiceState === "recording" ? t("Recording · up to 8 seconds", "Grabando · hasta 8 segundos")
                 : voiceState === "processing" ? t("Transcribing…", "Transcribiendo…") : ""}</span>
             </div>
           </div>}
-          <form className="stack" onSubmit={(event) => {
+          {(!remote || chatOpen) && <form className="stack" onSubmit={(event) => {
             event.preventDefault();
+            if (busy || !message.trim() || (privateRoom && voiceState !== "idle")) return;
             void run(async () => {
-              await sendMessage(message.trim(), channel);
+              await sendMessage(message.trim(), privateRoom ? "general" : channel);
               setMessage("");
             });
           }}>
             <label>{t("Your message", "Tu mensaje")}<textarea value={message} onChange={(event) => setMessage(event.target.value)} maxLength={1200} rows={2} required /></label>
-            <div><button className="primary" disabled={busy || !message.trim()}><Send size={16} />{t("Send", "Enviar")}</button></div>
-          </form>
+            <div><button className="primary" disabled={busy || !message.trim() || (privateRoom && voiceState !== "idle")}><Send size={16} />{t("Send", "Enviar")}</button></div>
+          </form>}
+          {privateRoom && delivery !== "idle" && <p role="status">{delivery === "sending" ? t("Sending…", "Enviando…")
+            : delivery === "stored" ? t("Saved in this conversation", "Guardado en esta conversación") : t("Send failed", "Falló el envío")}</p>}
+          {privateRoom && process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_PUENTE_AUDIO_DIAGNOSTICS === "1" && Object.keys(voiceMetrics).length > 0 && <details><summary>{t("Audio timings", "Tiempos de audio")}</summary>
+            <ul>{Object.entries(voiceMetrics).map(([stage, ms]) => <li key={stage}>{stage} · {Math.round(ms)} ms</li>)}</ul></details>}
+          {onPrivateSave && authorizedMessages.length > 0 && <details><summary>{t("Save authorized messages", "Guardar mensajes autorizados")}</summary>
+            <div className="stack">
+              <label className="check"><input type="checkbox" checked={memoryConsent} onChange={(event) => setMemoryConsent(event.target.checked)} />{t("Save the messages whose authors explicitly allowed it.", "Guardar los mensajes cuyos autores lo autorizaron expresamente.")}</label>
+              {remote && memoryConsent && remoteSave !== "idle" && <small role="status">{remoteSave === "saved"
+                ? t("Saved to your Memory", "Guardado en tu Memoria") : remoteSave === "final-only"
+                  ? t("Progressive saving requires the staging migration.", "El guardado progresivo requiere la migración de staging.")
+                  : t("Save pending", "Guardado pendiente")}</small>}
+              <button disabled={!memoryConsent || busy || voiceState !== "idle"} onClick={() => void run(async () => {
+                const items = [];
+                for (let i = 0; i < authorizedMessages.length; i += 8) {
+                  const ids = authorizedMessages.slice(i, i + 8).map((entry) => entry.id);
+                  const result = await ai<{ translations: { id: string; text: string }[] }>("room_translate", { room: room.id, language, ids });
+                  items.push(...result.translations.map(({ id, text }) => ({ id, translation: text })));
+                }
+                if (items.length !== authorizedMessages.length) throw new Error(t("Some authorized messages could not be translated.", "No se pudieron traducir algunos mensajes autorizados."));
+                const snapshot = remoteSnapshot.current;
+                if (remote && remoteSave === "saved" && snapshot?.language === language) {
+                  const all = new Map([...snapshot.messages, ...items.map(({ id, translation }) => [id, translation] as const)]);
+                  await onPrivateSave(room.id, language, [...all].slice(0, 100).map(([id, translation]) => ({ id, translation })), snapshot.id);
+                } else await onPrivateSave(room.id, language, items);
+              })}>{t("Save to Memory", "Guardar en Memoria")}</button>
+            </div>
+          </details>}
         </section>
         {!privateRoom && <section className="surface stack">
           <h3>{t("Shared tasks", "Tareas compartidas")}</h3>
@@ -572,9 +1011,26 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, onSave, privateR
           </div>}
         </section>}
       </div>
+      {!privateRoom && <>
+        <TeamMemory key={room.id} db={db} room={room} userId={userId} recap={summary} t={t} />
+        <form className="surface stack" onSubmit={(event) => {
+          event.preventDefault();
+          if (!question.trim()) return;
+          setAnswer("");
+          void run(async () => {
+            const result = await ai<{ answer: string }>("room_ask", { room: room.id, language, question });
+            setAnswer(result.answer);
+          });
+        }}>
+          <h3>{t("Space assistant", "Asistente del espacio")}</h3>
+          <label>{t("Question about this space", "Pregunta sobre este espacio")}<input required maxLength={1000} value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
+          <div><button disabled={busy || !question.trim()}>{t("Ask", "Preguntar")}</button></div>
+          {answer && <p role="status" className="whitespace-pre-wrap">{answer}</p>}
+        </form>
+      </>}
       <p className="muted">{room.owner_id === userId ? t("Owner", "Propietario") : t("Member", "Integrante")}</p>
-      {issuedInvite && <p className="room-code">{t("Invite code", "Código de invitación")} <code>{issuedInvite}</code></p>}
+      {issuedInvite && (privateRoom ? <label className="connect-share-link">{t("Private link", "Enlace privado")}<input readOnly value={invitationLink(issuedInvite)} onFocus={(event) => event.currentTarget.select()} />{remote && <small>{t("Code", "Código")} · <code>{issuedInvite}</code></small>}</label> : <p className="room-code">{t("Invite code", "Código de invitación")} <code>{issuedInvite}</code></p>)}
     </>}
-    {notice && <p role="status" className="notice">{notice}</p>}
+    {notice && !(remote && !room && entryMode) && <p role="status" className="notice">{notice}</p>}
   </div>;
 }

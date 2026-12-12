@@ -1,0 +1,26 @@
+# PUENTE · En persona por frases
+
+## Qué hace esta versión
+
+En persona ofrece Por turnos y En vivo · por frases. Los turnos siguen siendo la opción inicial hasta validar el flujo continuo en navegador. En vivo inicia una captura consentida que detecta voz, cierra una frase después de unos 520 ms de silencio y limita los tramos largos a aproximadamente 6,5 segundos. Conserva una pequeña ventana de preentrada, sin solapar tramos enviados. El proveedor recibe un WAV PCM mono. El servidor transcribe y enruta en una sola llamada de traducción textual tras la transcripción. La aplicación publica un subtítulo por frase finalizada. El criterio de enrutamiento es el idioma configurado por participante y existe una selección manual para frases ambiguas.
+
+El flujo es semidúplex. Desde el cierre de una frase, el micrófono queda deshabilitado durante red, resolución de ambigüedad, traducción y voz. Se reactiva al concluir la operación con una separación de 220 ms para reducir la recaptura. Los controles de silencio y finalizar interrumpen la voz. Finalizar cancela la frase en curso y conserva las frases ya publicadas para guardar con consentimiento. Hablar mientras el micrófono está deshabilitado queda fuera de la grabación.
+
+La síntesis compartida solicita WAV al proveedor, inicia Web Audio desde el gesto del usuario, usa AudioBuffer cuando es posible y prueba el mismo archivo en un elemento de audio si Web Audio no puede decodificarlo o está bloqueado. La voz compatible del sistema queda como último recurso para conversación. La prueba de Ajustes usa la voz del proveedor seleccionada y muestra un error si falla. Las cuotas de síntesis y conversación continua se contabilizan por separado, con los límites de ráfaga existentes.
+
+La salida por fragmentos de este modo es independiente de la sesión de streaming de OpenAI. Realtime Translation define un idioma de salida por sesión. Un micrófono compartido, sin pistas separadas, no permite asignar de forma fiable el audio a ambos destinos en esa sesión. Revisé el contrato de credenciales. Los 502 ahora diferencian en diagnósticos seguros timeout y DNS cuando no hay respuesta del proveedor. No se pudo reproducir el 502 original. [OpenAI Realtime Translation](https://developers.openai.com/api/docs/guides/realtime-translation)
+
+El proveedor mantiene el endpoint Speech API hasta el 6 de enero de 2027. La migración a su reemplazo requiere un flujo Realtime de síntesis independiente. La ruta actual usa el modelo Speech existente, con las mismas cuatro voces de Preferencias, y permanece separada del motor de interpretación. [OpenAI Text to speech](https://developers.openai.com/api/docs/guides/text-to-speech)
+
+## Probar en tu Mac
+
+1. Apuntá una copia local de `.env.local` a un Supabase de pruebas. En el editor SQL de ese proyecto, aplicá las migraciones pendientes en orden, incluida `20261211160000_puente_conversation_audio_quota.sql`. Es necesaria para el nuevo presupuesto de voz y captura por frases.
+2. Desde el repositorio, ejecutá `npm run dev` y abrí `http://localhost:3000/connect`. En Ajustes → Voz y audio, subí el volumen al 70 %, seleccioná coral y pulsá **Probar voz**. Verificá con tus oídos. Repetí con marin y cambiá la velocidad.
+3. En otra terminal, ejecutá `npm run test:live -- --voice-only`. El test confirma que el WAV contiene señal PCM y reporta su duración. Para la credencial de streaming y su diagnóstico seguro, ejecutá `npm run test:live -- --realtime-only`.
+4. En Conectar → En persona, elegí **Español ↔ English**, activá **En vivo · por frases** y **Audio automático**, pulsá **Iniciar conversación** y aceptá el diálogo. Decí «Mañana te envío la presentación». Esperá el subtítulo y la voz en inglés. Cuando vuelva **Escuchando**, decí «Please send me the slides tomorrow». Verificá el regreso a español. Si Puente pide identificar el turno, elegí quién habló.
+5. Hacé una sesión de cinco minutos con ambos idiomas. En reproducción, hablá una vez a propósito y comprobá que la frase no se incorpora ni se retraduce la voz de Puente. Probá silenciar en plena salida, volver a activar voz, cambiar la voz desde el engranaje, finalizar y usar Por turnos. Intercambiá idiomas con la flecha cuando la sesión esté detenida. La sección de diagnóstico de desarrollo muestra duración capturada, tiempo desde el cierre de frase a subtítulo y a inicio de salida, y una estimación que incluye captura.
+6. Repetí en Chrome, Safari y un teléfono con HTTPS o en localhost desde el propio dispositivo. Tomá capturas mientras escuchás y mientras se reproduce. Guardá solo una sesión autorizada.
+
+## Resultados en este entorno
+
+TypeScript, build, 17 unitarias y escaneo de secretos aprobados. El repositorio carece de script de lint. Las pruebas de voz y Realtime se detuvieron en Supabase Auth con `AuthRetryableFetchError`. La petición directa de credenciales falló por DNS con `ENOTFOUND` en 22 ms. Ese número corresponde al fallo, no a latencia de voz. El entorno negó el puerto local con `EPERM` y Chrome headless terminó con código 134 en escritorio y móvil. No se verificaron capturas, audio audible, latencias de un turno exitoso ni una sesión de cinco minutos. La migración quedó preparada para pruebas sin aplicarse en producción.
