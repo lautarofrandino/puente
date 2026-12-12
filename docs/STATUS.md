@@ -1,6 +1,14 @@
 # PUENTE — 11 de diciembre de 2026
 
-## Fase 3 · Explorar en validación
+## Fase 3.2 · Explorar en validación
+
+La escucha prioriza WebRTC, sin selector de motores ni salida del micrófono. Tiene ajustes plegables, consentimiento renovado, indicador acústico, subtítulos, voz traducida, notas y consultas por sesión, evento y biblioteca de Explorar. El respaldo usa pausas naturales y contexto breve. Se conservaron cuotas, controles de propietario, RLS y persistencia privada. No hubo migración ni despliegue.
+
+Pasaron TypeScript, build, escaneo de secretos, revisión de espacios y 69 pruebas locales. Las nuevas pruebas usan audio sintético en memoria, textos predefinidos, renderizado estático y dobles de Supabase y del proveedor. Comprueban enrutamiento ES/EN, JA y PT, silenciamiento de texto idéntico, cálculo de percentiles, captura con subida pendiente, fuentes privadas, descarte de referencias inventadas y estados en español. Chrome terminó con código 134 al intentar abrir about:blank. Sin prueba visual interactiva, mediciones de latencia física, validación acústica, evaluación comparativa ni integración real con Supabase u OpenAI en esta revisión.
+
+Siguiente paso en [EXPLORE.md](EXPLORE.md). Revisar con el usuario salida en AirPods, detección automática, altavoces, cambios de idioma, relevo, audio durante preguntas, costos y recuperación desde otro navegador. Verificar permisos de otra identidad en desarrollo. Mantener Construir pendiente hasta revisar resultados. Para refinamiento quedan búsqueda multilingüe entre eventos, paginación más allá de 500 sesiones, detección de idioma en navegadores sin detector local y mediciones bajo ruido.
+
+## Fase 3 · Evidencia anterior
 
 ### Continuidad de sesiones prolongadas
 
