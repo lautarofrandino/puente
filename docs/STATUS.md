@@ -1,4 +1,23 @@
-# Estado de CONNECTION
+# PUENTE — 11 de diciembre de 2026
+
+## Fase 0 · Recuperación
+
+Al inicio, connection/development (c8a7eaa) incluía main (b3b1bad) y cinco commits adicionales. Las referencias locales de origin coincidían. GitHub no respondió por DNS. review/puente-orbital quedó intacta. Sin stashes. El commit 8bdb52d conserva 76 archivos de la candidata y el diagnóstico previo. El archivo vacío En sigue preparado fuera de los commits. Los dos registros de Cursor disponibles sólo contienen errores de límite. La evidencia recuperable está en Git, los archivos y docs. No se cambió el diseño, AION ni las claves.
+
+| Área | Código recuperado | Evidencia pendiente |
+| --- | --- | --- |
+| Conectar | local-conversation, build-room y remote-call-stage, turnos, presencia, mensajes, consentimiento y checkpoints | Voz presencial confirmada por el fundador. Validar continuidad, eco, interrupciones, dos dispositivos y reconexión. Las salas comparten texto y voz sintetizada por turnos. |
+| Explorar | Intérprete en puente-app, WebRTC con proveedor, segmentos, marcas y guardado de eventos | Sigue siendo relevante el 502 de credenciales en api/puente. Confirmar respuesta actual y fallback. Faltan validación prolongada, importación y organización por evento. |
+| Construir | Salas, miembros, invitaciones, traducción, tareas, ideas, decisiones y memoria compartida | Probar RLS y sincronización con dos cuentas. Falta verificar asignaciones y audio de equipo. |
+| Memoria | Sesiones, segmentos, consultas, exportación, guardado incremental y registros de equipo | Probar persistencia, recuperación, aislamiento y eliminación. Revisar trazabilidad y relaciones entre fuentes. |
+
+## Fase 1 · En curso
+
+Último inventario informado por el fundador: rooms.kind y rooms.expires_at presentes, room_tasks.kind ausente. No verificado de nuevo. La migración 070000 agrega la columna y el permiso de inserción. 110000 depende de ella para is_decision. Confirmar los entornos antes de intervenir. No hay staging confirmado.
+
+Pasaron 37 unitarias, TypeScript, build, escaneo de secretos y revisión de espacios. Sin servidor PostgreSQL, initdb, Docker ni DNS para descargar dependencias. Pendientes la ejecución del banco local, Auth real, SQL alojado, PostgREST, Realtime, OpenAI, navegador y dispositivos. Seguir [el procedimiento](SUPABASE_RECONCILIATION.md). No publicar ni iniciar nuevas funciones hasta resolver la base. El historial inferior describe versiones anteriores.
+
+## Historial de CONNECTION
 
 Base de desarrollo: Área 01 (`a9af398`), sobre la entrega histórica PUENTE (`b3b1bad`). La rama local `connection/development` vive en una copia aislada. El checkout principal conserva el cambio preexistente en `.gitignore`. No se detectó AGENTS.md en la raíz de ninguno de los dos checkouts.
 

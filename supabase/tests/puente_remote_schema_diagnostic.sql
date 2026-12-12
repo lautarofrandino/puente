@@ -67,14 +67,19 @@ with expected(schema_name, table_name, column_name, migration) as (values
 )
 select 'column' as object_type, schema_name||'.'||table_name||'.'||column_name as object_name, migration,
        (c.column_name is not null) as present, c.data_type, c.udt_name,
-       c.is_nullable, c.column_default
+       c.is_nullable, c.column_default,
+       has_column_privilege('authenticated', c.relid, c.attnum, 'INSERT') as authenticated_insert,
+       has_column_privilege('authenticated', c.relid, c.attnum, 'UPDATE') as authenticated_update,
+       has_column_privilege('anon', c.relid, c.attnum, 'SELECT, INSERT, UPDATE') as anon_access
 from expected
 left join (
     select table_schema as schema_name,
            table_name, column_name,
            data_type, udt_name,
-           is_nullable, column_default
-    from information_schema.columns
+           is_nullable, column_default, a.attrelid as relid, a.attnum
+    from information_schema.columns cols
+    join pg_attribute a on a.attrelid = to_regclass(format('%I.%I', cols.table_schema, cols.table_name))
+      and a.attname = cols.column_name and not a.attisdropped
 ) c using (schema_name, table_name, column_name)
 ) r
 union all
@@ -141,6 +146,10 @@ from (
 -- 5) RLS and table grants. For guest users, anon should have no table grants.
 -- signInAnonymously() receives the authenticated role and remains subject to RLS.
 select n.nspname as schema_name, c.relname as table_name,
+       (select jsonb_object_agg(k.conname, pg_get_constraintdef(k.oid) order by k.conname)
+        from pg_constraint k where k.conrelid = c.oid) as constraints,
+       (select jsonb_agg(p.policyname order by p.policyname) from pg_policies p
+        where p.schemaname=n.nspname and p.tablename=c.relname) as all_policies,
        c.relrowsecurity as rls_enabled, c.relforcerowsecurity as rls_forced,
        has_table_privilege('anon',c.oid,'select') as anon_select,
        has_table_privilege('anon',c.oid,'insert') as anon_insert,

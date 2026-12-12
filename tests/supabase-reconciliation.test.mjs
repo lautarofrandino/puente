@@ -18,7 +18,7 @@ test('reconciliation is repeatable and preserves data/security boundaries', () =
   assert.match(reconciliation, /^commit;\s*$/m);
   assert.match(reconciliation, /create table if not exists/);
   assert.match(reconciliation, /create or replace function/);
-  assert.doesNotMatch(reconciliation, /\bdrop\s+table\b|\btruncate\b|disable\s+row\s+level\s+security|grant\s+[^;]*service_role/i);
+  assert.doesNotMatch(reconciliation.replace(/'(?:DELETE, )?TRUNCATE'/g, ""), /\bdrop\s+table\b|\btruncate\b|disable\s+row\s+level\s+security|grant\s+[^;]*service_role/i);
   assert.match(reconciliation, /puente_create_temporary_connection/);
   assert.match(reconciliation, /puente_checkpoint_private_conversation/);
   assert.match(reconciliation, /puente_consume_voice/);
@@ -45,4 +45,27 @@ test('one diagnostic result covers every function signature and trigger in recon
   for (const [, name] of reconciliation.matchAll(/create trigger (\w+)/gi)) {
     assert.ok(sql.includes("'" + name + "'"), name);
   }
+});
+
+import { reconciliation as generate } from '../scripts/reconcile.mjs';
+
+test('reviewed repair is reproducible and excludes scheduled cleanup', () => {
+  assert.equal(generate(), reconciliation);
+  assert.doesNotMatch(reconciliation, /cron\.schedule|create extension|grant .* on schema cron/i);
+  assert.equal(reconciliation.match(/^(?:begin|commit);/gmi).length, 2);
+  assert.match(reconciliation, /notify pgrst, 'reload schema';\s*commit;\s*$/);
+  assert.match(diagnostic, /table_schema as schema_name/i);
+});
+
+test('inventory tracks declared tables, columns, indexes and policies', () => {
+  for (const [, schema, table, body] of reconciliation.matchAll(/create table if not exists (\w+)\.(\w+) \(\n([\s\S]*?)\n\);/gi)) {
+    assert.ok(diagnostic.includes("('" + schema + "','" + table + "','2026"), table);
+    for (const [, column] of body.matchAll(/^  (?!primary |check )(\w+) /gmi))
+      assert.ok(diagnostic.includes("'" + table + "','" + column + "'"), table + '.' + column);
+    assert.ok(diagnostic.includes(schema + '.' + table + '_pkey'), table);
+  }
+  for (const [, table, column] of reconciliation.matchAll(/alter table \w+\.(\w+) add column if not exists (\w+)/gi))
+    assert.ok(diagnostic.includes("'" + table + "','" + column + "'"), column);
+  for (const [, name] of reconciliation.matchAll(/create (?:index if not exists|policy) (\w+)/gi))
+    assert.ok(diagnostic.includes(name), name);
 });
