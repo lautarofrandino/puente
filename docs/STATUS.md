@@ -2,9 +2,15 @@
 
 ## Prioridad actual · Conectar, pasos 1 a 4
 
-El usuario confirmó el PASS de PostgreSQL 17, la ejecución de la reconciliación y la entrada de dos personas mediante enlace. Reportó que el invitado figuraba como Guest y que faltaba audio traducido. No repetir SQL de escritura. Pendientes el CSV posterior y la clasificación de puente-global.
+El usuario confirmó el PASS de PostgreSQL 17, la ejecución de la reconciliación y la entrada de dos personas mediante enlace. Reportó que el invitado figuraba como Guest y que faltaba audio traducido. No repetir SQL de escritura. CSV posterior revisado. Sigue pendiente clasificar puente-global y confirmar el destino de Preview.
 
-La rama incluye cambios de presencia, nombre por identidad, activación explícita de voz, cola durante grabación, idiomas y diagnósticos de tiempos. Pasaron 42 pruebas locales incluidas dos de renderizado y una de integración controlada. No equivalen a dos dispositivos. En este entorno DNS devolvió ENOTFOUND, Chrome terminó con 134 y PostgreSQL 17 no pudo reservar memoria compartida. Seguir [la prueba por turnos](CONNECT_REMOTE.md) antes de comunicación continua, rediseño, Mensajes, revisión presencial y Memoria. No avanzar con Explorar. No hubo despliegue, cambio de claves o acceso de escritura al proyecto alojado.
+La rama incluye cambios de presencia, nombre por identidad, activación explícita de voz, cola durante grabación, idiomas y diagnósticos de tiempos. Pasaron 43 pruebas locales incluidas dos de renderizado y una de integración controlada. No equivalen a dos dispositivos. En este entorno DNS devolvió ENOTFOUND, Chrome terminó con 134 y PostgreSQL 17 no pudo reservar memoria compartida. Seguir [la prueba por turnos](CONNECT_REMOTE.md) antes de comunicación continua, rediseño, Mensajes, revisión presencial y Memoria. No avanzar con Explorar. No hubo despliegue, cambio de claves o acceso de escritura al proyecto alojado.
+
+### Inventario remoto posterior a la reparación
+
+El CSV aportado por el usuario no muestra objetos requeridos ausentes. Las 15 tablas inventariadas tienen RLS habilitado. Se verificaron kind de tareas con valor predeterminado task, permisos por columna de mensajes, políticas de Presence, publicación de mensajes y tareas, trigger activo, funciones de voz y checkpoints. El catálogo no prueba entrega, escucha ni cuota restante. pg_cron está instalado, sin evidencia de que se ejecute el trabajo de limpieza. No se detectó supabase_migrations.schema_migrations. No ejecutar db push automáticamente.
+
+La ruta de transcripción sin par de idiomas consume translate (15 al día según 160000 local), independiente de speech y room_translate. Se evita reintentar rechazos 4xx del proveedor encapsulados en 502 salvo timeout 408. No se cambiaron cuotas.
 
 ## Fase 0 · Recuperación
 

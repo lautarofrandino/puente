@@ -47,3 +47,15 @@ test("only expected numerical stage timings are surfaced", () => {
   assert.deepEqual(readTimings("transcription;dur=124.5, translation;dur=20, other;dur=2, speech_headers;dur=xyz"),
     { transcription: 124.5, translation: 20 });
 });
+
+test("audio retries transient failures but does not resubmit rejected provider requests", async () => {
+  for (const status of [400, 401, 403, 404, 408, 413, 429, 500, 503]) {
+    let calls = 0;
+    const rejection = new CommunicationError("provider", 502, { status });
+    await assert.rejects(retryAudioRequest(async () => {
+      calls++;
+      throw rejection;
+    }, new AbortController().signal, 0), error => error === rejection);
+    assert.equal(calls, status === 408 || status >= 500 ? 2 : 1, String(status));
+  }
+});

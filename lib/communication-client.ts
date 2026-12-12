@@ -50,6 +50,12 @@ export async function retryAudioRequest<T>(attempt: () => Promise<T>, signal: Ab
   try { return await attempt(); }
   catch (error) {
     signal.throwIfAborted();
+    // The audio endpoint wraps upstream rejections as 502. Each retry spends quota.
+    if (error instanceof CommunicationError && error.diagnostic && typeof error.diagnostic === "object"
+      && "status" in error.diagnostic) {
+      const status = error.diagnostic.status;
+      if (typeof status === "number" && status >= 400 && status < 500 && status !== 408) throw error;
+    }
     if (!(error instanceof TypeError) &&
       !(error instanceof CommunicationError && [502, 503, 504].includes(error.status))) throw error;
     onRetry?.();

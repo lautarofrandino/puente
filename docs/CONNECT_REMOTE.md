@@ -6,9 +6,9 @@ A distancia ofrece turnos de voz de hasta ocho segundos. Puente transcribe el au
 
 El guardado incremental requiere la autorización de quien envía cada mensaje y la del usuario que crea su copia personal. El servidor valida pertenencia, tipo de sala y permiso en cada mensaje, reconstruye el texto original desde la base y guarda por posición. Se mantienen separadas las memorias por identidad. Al finalizar se reutiliza el generador de títulos e ideas, decisiones y tareas. La vista carga los últimos 50 mensajes y una copia incremental puede acumular hasta 100 durante una entrada a la sala. El guardado progresivo no almacena audio y requiere una conexión con Supabase.
 
-## Comprobación remota pendiente
+## Inventario remoto revisado
 
-El usuario confirmó PostgreSQL 17 (fresh + partial + replay), ejecución de la reconciliación, creación de sala, enlace e ingreso. Falta cotejar el inventario posterior. No repetir migraciones. En Ghostty, desde ~/Developer/puente, ejecutar `pbcopy < supabase/tests/puente_remote_schema_diagnostic.sql`. En el mismo proyecto de Supabase abrir SQL Editor → New query, pegar y ejecutar sólo ese diagnóstico de catálogo. Exportar CSV y detenerse. Revisar especialmente presencia privada, publicación de mensajes, permisos de columnas, cuotas y firmas de RPC. Confirmar si el destino es desarrollo o producción antes de nuevas escrituras.
+El usuario confirmó PostgreSQL 17 (fresh + partial + replay), ejecución de la reconciliación, creación de sala, enlace e ingreso. El CSV posterior coincide con los objetos esperados. Ver docs/STATUS.md. No repetir migraciones. Confirmar el entorno de desarrollo antes de probar escrituras. La presencia efectiva y la reproducción requieren dos sesiones independientes.
 
 ## Diagnóstico por turnos
 

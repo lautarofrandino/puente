@@ -617,11 +617,20 @@ export function BuildRoom({ db, userId, ai, t, defaultLanguage, preferences, onS
           }
         } catch (error) {
           if (controller.signal.aborted) throw error;
-          throw new Error(error instanceof CommunicationError && error.status === 429
-            ? t("Audio translation limit reached.", "Alcanzaste el límite de traducción de audio.")
-            : error instanceof CommunicationError && error.status === 502
-              ? t("Transcription service unavailable.", "El servicio de transcripción no está disponible.")
-              : t("Could not transcribe your message.", "No se pudo transcribir tu mensaje."));
+          const diagnostic = error instanceof CommunicationError ? error.diagnostic : undefined;
+          const upstream = diagnostic && typeof diagnostic === "object" && "status" in diagnostic ? diagnostic.status : undefined;
+          const code = diagnostic && typeof diagnostic === "object" && "code" in diagnostic ? diagnostic.code : undefined;
+          if (error instanceof CommunicationError && error.status === 429)
+            throw new Error(t("Puente transcription limit reached. Try again later.", "Alcanzaste un límite de transcripción de PUENTE. Probá más tarde."));
+          if (code === "insufficient_quota" || code === "billing_hard_limit_reached")
+            throw new Error(t("The transcription provider has no remaining quota.", "El proveedor de transcripción no tiene cuota disponible."));
+          if (upstream === 429)
+            throw new Error(t("Transcription is busy. Try again later.", "El proveedor está limitando las transcripciones. Probá más tarde."));
+          if (upstream === 401 || upstream === 403)
+            throw new Error(t("The provider denied access to transcription.", "El proveedor denegó el acceso a la transcripción."));
+          throw new Error(error instanceof CommunicationError && error.status === 502
+            ? t("Transcription service unavailable.", "El servicio de transcripción no está disponible.")
+            : t("Could not transcribe your message.", "No se pudo transcribir tu mensaje."));
         }
         if (typeof source !== "string" || !source.trim()) throw new Error(t("No speech was detected.", "No se detectó voz."));
         if (!controller.signal.aborted) await sendMessage(source.trim().slice(0, 1200), "voice");
