@@ -35,7 +35,12 @@ try {
     if (expected === 200) {
       assert.ok(body.includes('lang="' + locale + '"'), url);
       assert.ok(body.includes("PUENTE"), url);
-      if (url !== "/") assert.ok(body.includes(locale === "es" ? "Áreas principales" : "Main areas"), url);
+      if (url === "/privacy" || url === "/terms") {
+        const titles = locale === "es" ? ["Aviso de privacidad", "Condiciones del servicio"] : ["Privacy notice", "Terms of service"];
+        assert.ok(body.includes("<h1>" + titles[Number(url === "/terms")] + "</h1>"), url);
+        assert.ok(body.includes('href="/"') && body.includes(url === "/privacy" ? 'href="/terms"' : 'href="/privacy"'));
+        assert.ok(!body.includes(locale === "es" ? "Áreas principales" : "Main areas"));
+      } else if (url !== "/") assert.ok(body.includes(locale === "es" ? "Áreas principales" : "Main areas"), url);
     }
     console.log("PASS", locale, url, res.statusCode);
   }
@@ -49,6 +54,8 @@ try {
       "/memory",
       "/assistant",
       "/settings",
+      "/privacy",
+      "/terms",
     ])
       await visit(path, 200, locale);
   }

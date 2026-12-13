@@ -1,3 +1,7 @@
+## Cierre de beta · 12 de diciembre de 2026
+
+[Auditoría, bloqueos y publicación](AUDITORIA_BETA.md). Guest Teams aplicado y Google configurado según el titular. No repetir SQL de migración. Pasaron 132 pruebas y 25 solicitudes en proceso. Faltan validaciones remotas, auditoría npm, navegadores y aceptación física. Producción pendiente de confirmación.
+
 # PUENTE — 12 de diciembre de 2026
 
 ## Fase 9 · Refinamiento local

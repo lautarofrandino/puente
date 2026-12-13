@@ -29,6 +29,8 @@ export default function ConnectionAccount({
 }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [profileState, setProfileState] = useState<"loading" | "ready" | "error">("loading");
+  const [attempt, retry] = useState(0);
   const [photo, setPhoto] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [bio, setBio] = useState("");
@@ -38,14 +40,18 @@ export default function ConnectionAccount({
 
   useEffect(() => {
     if (!user) return;
+    setProfileState("loading");
     let current = true;
     void db
       .from("connection_profiles")
       .select("display_name,bio,interests,photo")
       .eq("user_id", user.id)
       .maybeSingle()
-      .then(({ data }) => {
-        if (current && data) {
+      .then(({ data, error }) => {
+        if (!current) return;
+        if (error) return setProfileState("error");
+        setProfileState("ready");
+        if (data) {
           setName(data.display_name);
           setBio(data.bio);
           setPhoto(data.photo);
@@ -55,7 +61,7 @@ export default function ConnectionAccount({
     return () => {
       current = false;
     };
-  }, [db, user?.id]);
+  }, [db, user?.id, attempt]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -374,6 +380,14 @@ export default function ConnectionAccount({
       {user && (
         <details open={!user.is_anonymous}>
           <summary>{t("Personal profile · optional", "Perfil personal · opcional")}</summary>
+          {profileState === "loading" ? (
+            <p role="status">{t("Loading profile…", "Cargando perfil…")}</p>
+          ) : profileState === "error" ? (
+            <div role="alert">
+              <p>{t("Could not load your profile.", "No se pudo cargar tu perfil.")}</p>
+              <button type="button" onClick={() => retry(value => value + 1)}>{t("Retry", "Reintentar")}</button>
+            </div>
+          ) : (
           <form
             className="stack"
             onSubmit={(event) => {
@@ -428,6 +442,7 @@ export default function ConnectionAccount({
                 onChange={(event) => {
                   const file = event.target.files?.[0];
                   if (!file) return;
+                  event.target.value = "";
                   void run(async () => {
                     if (file.size > 5000000 || !["image/png", "image/jpeg", "image/webp"].includes(file.type))
                       throw Error();
@@ -460,8 +475,13 @@ export default function ConnectionAccount({
               </button>
             </div>
           </form>
+          )}
         </details>
       )}
+      <div className="actions">
+        <a href="/privacy" target="_blank" rel="noreferrer">{t("Privacy notice", "Aviso de privacidad")}</a>
+        <a href="/terms" target="_blank" rel="noreferrer">{t("Terms of service", "Condiciones del servicio")}</a>
+      </div>
       {message && (
         <p role="status" className="notice">
           {message}

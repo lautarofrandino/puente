@@ -132,5 +132,20 @@ test("anonymous users see Build actions and optional account controls",()=>{
  assert.doesNotMatch(html,/cuenta verificada/);
  const Account=load("../app/connection-account.tsx").default;
  const account=renderToStaticMarkup(createElement(Account,{db:{},user:{id:"guest",is_anonymous:true},t:(_,es)=>es}));
- for(const label of ["Continuar con Google","Continuar como invitado","Crear cuenta","Vincular Google","Olvidaste","Foto privada"])assert.ok(account.includes(label),label);
+ for(const label of ["Continuar con Google","Continuar como invitado","Crear cuenta","Vincular Google","Olvidaste","Cargando perfil","Aviso de privacidad","Condiciones del servicio"])assert.ok(account.includes(label),label);
+});
+
+test("profile writes require a successful read and a failed load offers retry", () => {
+  for (const state of ["loading", "error", "ready"]) {
+    const Account = load("../app/connection-account.tsx", {}, source =>
+      source.replace('useState<"loading" | "ready" | "error">("loading")', 'useState("' + state + '")')
+    ).default;
+    const html = renderToStaticMarkup(createElement(Account, {
+      db: {}, user: {id: "account", is_anonymous: false}, t: (_, es) => es
+    }));
+    assert.equal(html.includes("Foto privada"), state === "ready");
+    assert.equal(html.includes("Guardar perfil y preferencias"), state === "ready");
+    assert.equal(html.includes("Reintentar"), state === "error");
+    assert.equal(html.includes("Cargando perfil"), state === "loading");
+  }
 });

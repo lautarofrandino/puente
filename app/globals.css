@@ -592,3 +592,7 @@ hr { width: 100%; margin: .2rem 0; border: 0; border-top: 1px solid var(--line);
 .memory-layout article h3 { font-size:clamp(1.35rem,3vw,1.85rem); line-height:1.25; }
 .memory-topic { color:var(--blue); }
 .memory-layout .transcripts p { white-space:pre-wrap; }
+
+.public-notice { max-width: 44rem; margin: auto; padding: clamp(1.25rem, 6vw, 4rem) 1.25rem; line-height: 1.7; overflow-wrap: anywhere; }
+.public-notice > * { display: block; margin-bottom: 1rem; }
+.public-notice a { color: var(--blue); padding-block: .6rem; }

@@ -75,6 +75,18 @@ try {
     sql(db, read('migrations/20261212010000_build.sql'));
     sql(db, read('migrations/20261212010000_build.sql'));
     sql(db, read('tests/local/build.sql'));
+    if (db === 'fresh') {
+      sql(db, read('migrations/20261212020000_guest_teams.sql'));
+      const checks = sql(db, read('tests/phase9_readiness.sql')).split('\n');
+      assert.equal(checks.length, 10);
+      for (const row of checks) assert.ok(row.endsWith('|t'), row);
+      const access = sql(db, read('tests/beta_access_readonly.sql')).split('\n');
+      assert.equal(access.length, 11);
+      for (const row of access) assert.ok(row.endsWith('|t|t|t'), row);
+      sql(db, 'update auth.users set is_anonymous=true;');
+      sql(db, read('tests/local/phase9_guest.sql'));
+      console.log('PASS Guest Teams / three synthetic identities');
+    }
     if (db === 'partial') {
       console.log('Testing rollback on incompatible task default');
       sql(db, "alter table puente_room_tasks alter column kind set default 'idea'; revoke insert(kind) on puente_room_tasks from authenticated;");

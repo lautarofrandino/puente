@@ -11,6 +11,7 @@ begin
  perform set_config('request.jwt.claims',json_build_object('sub',a,'is_anonymous',true)::text,true);
  if public.connection_permanent_user() then raise exception 'Expected temporary fixture'; end if;
  team:=public.puente_guest_team('Test');
+ perform set_config('puente.test_team',team::text,true);
  if team is null or not exists(select from public.puente_projects where id=team and expires_at=now()+interval '24 hours')
  then raise exception 'Expected temporary team'; end if;
  revoked:=public.puente_team_invite(team,true);
@@ -34,6 +35,22 @@ begin
  perform public.puente_remove_room_member(team,b);
  perform set_config('request.jwt.claims',json_build_object('sub',b,'is_anonymous',true)::text,true);
  if public.puente_room_member(team) then raise exception 'Revocation failed'; end if;
+end;
+$$;
+-- Advance only the temporary team's deadline, without waiting a day.
+reset role;
+update public.puente_rooms set expires_at=now()-interval '1 second'
+ where id=current_setting('puente.test_team')::uuid;
+set local role authenticated;
+do $$
+declare team uuid:=current_setting('puente.test_team')::uuid;
+begin
+ perform set_config('request.jwt.claims',json_build_object(
+   'sub','00000000-0000-4000-8000-000000000001','is_anonymous',true)::text,true);
+ if public.puente_room_member(team) or exists(select from public.puente_projects where id=team)
+ or exists(select from public.puente_room_messages where room_id=team)
+ or exists(select from public.puente_room_tasks where room_id=team)
+ then raise exception 'Expired team still visible to owner'; end if;
 end;
 $$;
 rollback;
