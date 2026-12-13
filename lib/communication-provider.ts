@@ -1,3 +1,4 @@
+import {realtimeSpeech} from "./realtime-speech";
 import { models, features, type Capability, type Feature } from "./ai-models";
 import { createHash } from "node:crypto";
 import { languages, type Language } from "./languages";
@@ -69,6 +70,10 @@ export class CommunicationProvider {
   }
 
   private async request(path: string, payload: object | FormData, signal: AbortSignal, stage: string) {
+    if(path==="audio/speech" && models.speech.transport==="realtime"){
+      const {input,voice,language}=payload as {input:string;voice:string;language:string};
+      return realtimeSpeech(models.speech.model,{Authorization:"Bearer "+this.apiKey,"OpenAI-Safety-Identifier":this.safetyId},input,language,voice,signal);
+    }
     const form = payload instanceof FormData;
     const response = await fetch(`https://api.openai.com/v1/${path}`, {
       method: "POST",
@@ -231,6 +236,7 @@ export class CommunicationProvider {
       "audio/speech",
       {
         model: models.speech.model,
+        ...(models.speech.transport==="realtime"&&{language:languages[language]}),
         voice,
         response_format: "wav",
         input: text,

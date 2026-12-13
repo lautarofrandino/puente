@@ -226,7 +226,7 @@ export function BuildRoom({ onLock, db, userId, ai, t, defaultLanguage, preferen
         if(!mounted) return;
         if(projects.data){setRooms(projects.data);setRoomLoad("ready");return;}
       }
-      const result = await db.from("puente_rooms").select(privateRoom ? "id,name,owner_id,expires_at,created_at" : "id,name,owner_id").eq("kind", kind).order("created_at", { ascending: false }).overrideTypes<Room[], { merge: false }>();
+      const result = await db.from("puente_rooms").select("id,name,owner_id,expires_at,created_at").eq("kind", kind).order("created_at", { ascending: false }).overrideTypes<Room[], { merge: false }>();
 
       if (!mounted) return;
       if (result.error) {
@@ -887,12 +887,12 @@ export function BuildRoom({ onLock, db, userId, ai, t, defaultLanguage, preferen
         if (typeof joined.data !== "string") throw new Error(t("This invitation is unavailable, expired, or the conversation is full.", "La invitación venció, la conversación está completa o el enlace no está disponible."));
         roomId = joined.data;
       } else {
-        const result = create ? await db.rpc("puente_create_room", { p_name: name })
-          : await db.rpc("connection_join_room", { p_code: code, p_kind: kind });
+        const result = create ? await db.rpc(guest ? "puente_guest_team" : "puente_create_room", { p_name: name })
+          : await db.rpc("puente_join_team", { p_code: code });
         if (result.error || typeof result.data !== "string") throw new Error(t("Could not open this room. Check the invite code or Supabase migration.", "No se pudo abrir la sala. Revisá el código o la migración de Supabase."));
         roomId = result.data;
       }
-      const query = () => db.from("puente_rooms").select(privateRoom ? "id,name,owner_id,expires_at,created_at" : "id,name,owner_id").eq("id", roomId);
+      const query = () => db.from("puente_rooms").select("id,name,owner_id,expires_at,created_at").eq("id", roomId);
       const roomResult = await query().eq("kind", kind).single().overrideTypes<Room, { merge: false }>();
       if (roomResult.error) throw new Error(roomFailure(roomResult.error, "open"));
       const data = roomResult.data;
@@ -994,6 +994,7 @@ export function BuildRoom({ onLock, db, userId, ai, t, defaultLanguage, preferen
       </section>
     </section> : <>
       <div className="section-title"><Users size={22} /><h2>{heading}</h2></div>
+      {guest && <p className="muted">{t("Guest spaces and guest access last up to 24 hours. Contributions to other teams remain shared. Personal history depends on this browser.","Los espacios y accesos de invitado duran hasta 24 horas. Los aportes a otros equipos siguen compartidos. Tu historial personal depende de este navegador.")}</p>}
       <div className="team-grid">
         <form className="surface stack" onSubmit={(event) => { event.preventDefault(); void open(true); }}>
           <h3>{privateRoom ? t("Start a conversation", "Iniciá una conversación") : t("Create space", "Crear espacio")}</h3>
@@ -1026,9 +1027,10 @@ export function BuildRoom({ onLock, db, userId, ai, t, defaultLanguage, preferen
         {!roomMatches.length && <small>{t("No matches", "Sin resultados")}</small>}
       </aside>}
       <div className="section-title team-heading">
-        <div>{!remote && <button disabled={busy || voiceState !== "idle"} onClick={() => enter(null)}>{privateRoom ? t("End and go back", "Finalizar y volver") : t("My spaces", "Mis espacios")}</button>}<h2>{room.name}</h2></div>
+        <div>{!remote && <button disabled={busy || voiceState !== "idle"} onClick={() => enter(null)}>{privateRoom ? t("End and go back", "Finalizar y volver") : t("My spaces", "Mis espacios")}</button>}<h2>{room.name}</h2>{!privateRoom && room.expires_at && <small>{t("Expires","Vence")} · {new Date(room.expires_at).toLocaleString(roomLocale)}</small>}</div>
         {privateRoom && !remote && <button disabled={voiceState !== "idle" || busy} onClick={() => { if (autoVoice) enableAudio(); setVoiceView(true); setRoomSettings(false); }}>{t("Voice turns", "Conversar por voz")}</button>}
         {room.owner_id === userId ? <>
+          {!privateRoom && <small>{t("New links also admit guests.","Los enlaces nuevos también permiten invitados.")}</small>}
           {privateRoom && <button className="quiet" onClick={() => invitationDialog.current?.showModal()}><Users size={17}/>{t("Invite", "Invitar")}</button>}
           <InvitationContainer ref={(node: HTMLElement | null) => { invitationDialog.current = node instanceof HTMLDialogElement ? node : null; }} className={privateRoom ? "connect-dialog remote-dialog invite-sheet" : "actions"} aria-label={t("Invitations", "Invitaciones")}>
           {privateRoom && <div className="stack">
@@ -1042,10 +1044,10 @@ export function BuildRoom({ onLock, db, userId, ai, t, defaultLanguage, preferen
           </div>}
           <div className="actions">
           <button disabled={busy} onClick={() => void run(async () => {
-            const { data, error } = room.expires_at ? await db.rpc("puente_manage_temporary_invite", { p_room: room.id, p_issue: true }) : await db.rpc("connection_issue_invite", { p_room: room.id });
+            const { data, error } = !privateRoom ? await db.rpc("puente_team_invite", {p_room:room.id,p_issue:true}) : room.expires_at ? await db.rpc("puente_manage_temporary_invite", { p_room: room.id, p_issue: true }) : await db.rpc("connection_issue_invite", { p_room: room.id });
             if (error || typeof data !== "string") throw new Error(t("Could not create an expiring invitation. Check the migration.", "No se pudo crear la invitación con vencimiento. Revisá la migración."));
             setIssuedInvite(data);
-            setNotice(room.expires_at ? t("The link expires with the conversation.", "El enlace vence con la conversación.") : t("Invite created. It expires in 24 hours.", "Invitación creada. Vence en 24 horas."));
+            setNotice(room.expires_at ? privateRoom ? t("The link expires with the conversation.", "El enlace vence con la conversación.") : t("The link expires with the space.","El enlace vence con el espacio.") : t("Invite created. It expires in 24 hours.", "Invitación creada. Vence en 24 horas."));
           })}>{t("New invite", "Nueva invitación")}</button>
           {issuedInvite && typeof navigator !== "undefined" && "share" in navigator && <button disabled={busy} onClick={() => void run(async () => {
             try { await navigator.share({ title: room.name, url: invitationLink(issuedInvite) }); }
@@ -1057,7 +1059,7 @@ export function BuildRoom({ onLock, db, userId, ai, t, defaultLanguage, preferen
             setNotice(t("Invite link copied.", "Enlace de invitación copiado."));
           })}><Copy size={16} />{t("Copy invite", "Copiar invitación")}</button>}
           <button disabled={busy} onClick={() => void run(async () => {
-            const { error } = room.expires_at ? await db.rpc("puente_manage_temporary_invite", { p_room: room.id, p_issue: false }) : await db.rpc("connection_revoke_invites", { p_room: room.id });
+            const { error } = !privateRoom ? await db.rpc("puente_team_invite", {p_room:room.id,p_issue:false}) : room.expires_at ? await db.rpc("puente_manage_temporary_invite", { p_room: room.id, p_issue: false }) : await db.rpc("connection_revoke_invites", { p_room: room.id });
             if (error) throw new Error(roomFailure(error, "revoke"));
             setIssuedInvite("");
             setNotice(t("Invites revoked.", "Invitaciones revocadas."));

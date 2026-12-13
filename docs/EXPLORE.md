@@ -1,5 +1,7 @@
 # Explorar · Fase 3.2 · Escucha e interpretación
 
+> [Fase 9](FASE_9.md) actualiza latencia, finalización inmediata, recuperación por sesión y análisis autorizado.
+
 ## Qué se conserva
 
 /learn abre la misma pantalla que /explore. El intérprete usa WebRTC con OpenAI, la cola de voz y lib/segment-capture. Eventos agrupa por nombre y fecha. La biblioteca incluye las últimas 100 sesiones de todas las áreas. Se puede importar texto UTF-8 en TXT o Markdown de hasta 6000 caracteres y 24000 bytes. Las importaciones conservan el adaptador de Memoria y los RPC previos.

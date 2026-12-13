@@ -160,7 +160,7 @@ test("analysis includes the final intervention beyond two hours and 90k characte
     assert.equal(evidence.length,720);
     assert.ok(evidence.at(-1).text.endsWith("719"));
     assert.ok(!JSON.stringify(input).includes("private"));
-    return JSON.stringify(input.question?{answer:"Sí",positions:[719,721]}:{summary:"Resumen"});
+    return JSON.stringify(input.question?{answer:"Sí",positions:[719,721]}:{title:"Clase larga",classification:"",summary:"Resumen"});
   }}
   const {POST}=loadModule("../app/api/puente/route.ts",{
     "@supabase/supabase-js":{createClient:()=>db},"../../../lib/room-translation-cache":{},
@@ -213,4 +213,45 @@ test("event and library answers use owned, finalized Explore evidence and real s
     if(scope==="live") assert.equal(data.citations[0].startMs,60000);
   }
   assert.deepEqual(prompts,[["first","second"],["first","second","other"],["uno","dos"]]);
+});
+
+test("personal and project scope include only owned finalized snapshots and exclude other projects",async()=>{
+ const current={id,language:"es",owner_id:"self",created_at:"2026-12-11",kind:"team",source:"Design",translation:"",notes:{project:{id,name:"Planning"}}};
+ const rows=[current,{...current,id:"another",source:"Other project",notes:{project:{id:"different"}}},
+   {...current,id:"foreign",source:"Private",owner_id:"other"},
+   {...current,id:"pending",source:"Draft",notes:{explore:{listening:{pending:true}}}},
+   {...current,id:"chat",kind:"conversation",source:"Authorized chat",notes:null}];
+ const prompts=[];
+ class Provider{async text(_,input){prompts.push(input.evidence.map(x=>x.text));return JSON.stringify({answer:"OK",indexes:[0]});}}
+ const db={auth:{getUser:async()=>({data:{user:{id:"self"}}})},rpc:async()=>({data:true}),
+ from(){return {select(){return this},eq(){return this},order(){return this},maybeSingle:async()=>({data:current}),range:async()=>({data:rows})}}};
+ const {POST}=loadModule("../app/api/puente/route.ts",{
+   "@supabase/supabase-js":{createClient:()=>db},"../../../lib/room-translation-cache":{},
+   "../../../lib/communication-provider":{CommunicationProvider:Provider},
+   "../../../lib/evidence":createRequire(import.meta.url)("../lib/evidence.ts"),
+   "../../../lib/explore":createRequire(import.meta.url)("../lib/explore.ts"),
+   "../../../lib/languages":createRequire(import.meta.url)("../lib/languages.ts")
+ },{NEXT_PUBLIC_SUPABASE_URL:"fixture",NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:"fixture",OPENAI_API_KEY:"fixture"});
+ for(const scope of ["personal","project"]){
+   const res=await POST(new Request("https://example.invalid",{method:"POST",headers:{authorization:"Bearer fixture"},body:JSON.stringify({operation:"ask",scope,id,question:"Qué"})}));
+   assert.equal(res.status,200);
+   assert.equal((await res.json()).citations[0].sessionId,id);
+ }
+ assert.deepEqual(prompts,[["Design","Other project","Authorized chat"],["Design"]]);
+});
+
+test("finish releases the active track immediately while late captions go only to the closed session",async()=>{
+  const {detachRecording}=loadModule("../lib/listening-store.ts",{"./explore":createRequire(import.meta.url)("../lib/explore.ts")});
+  let release;
+  const first=new Map([[0,{start_ms:0,source:"a",translation:"A"}]]);
+  const ref={current:first};
+  const closed=detachRecording(ref,()=>new Promise(resolve=>{release=resolve}));
+  assert.equal(ref.current.size,0);
+  ref.current.set(0,{start_ms:0,source:"second",translation:"Segunda"});
+  assert.equal(closed.transcript().source,"a");
+  first.set(5,{start_ms:5,source:"b",translation:"B"});
+  release();
+  await closed.drain;
+  assert.equal(closed.transcript().translation,"AB");
+  assert.equal(ref.current.get(0).source,"second");
 });

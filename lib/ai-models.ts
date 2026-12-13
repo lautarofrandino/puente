@@ -1,5 +1,10 @@
-// Server catalog. Prices in USD, reviewed 2026-12-12. See docs/FASE_8.md.
+// Server catalog. Prices in USD, reviewed 2026-12-12. See docs/FASE_9.md.
 const text = { model: "gpt-6-luna", reasoning: { effort: "none" } } as const;
+const realtimeSpeech = process.env.PUENTE_REALTIME_SPEECH === "1";
+export const speechModels = {
+  realtime: {model:"gpt-realtime-2.1-mini",transport:"realtime"},
+  legacy: {model:"gpt-4o-mini-tts",transport:"speech",shutdown:"2027-01-06"},
+} as const;
 export const models = {
   textTranslation: text,
   summary: text,
@@ -8,7 +13,7 @@ export const models = {
   transcription: { model: "gpt-transcribe" },
   liveTranslation: { model: "gpt-realtime-translate" },
   liveTranscription: { model: "gpt-realtime-whisper" },
-  speech: { model: "gpt-4o-mini-tts", shutdown: "2027-01-06", replacement: "gpt-realtime-2.1-mini" },
+  speech: realtimeSpeech ? speechModels.realtime : speechModels.legacy,
 } as const;
 export type Capability = keyof typeof models;
 export const features = {
@@ -35,5 +40,5 @@ export const prices = {
   cacheWrite: 0.125 / 1e6,
   textOutput: 0.5 / 1e6,
   voiceInput: 0.6 / 1e6,
-  voiceOutput: 12 / 1e6,
+  voiceOutput: (realtimeSpeech ? 20 : 12) / 1e6,
 };

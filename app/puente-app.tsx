@@ -12,7 +12,7 @@ import { clockLabel, localLanguage, listeningTimings, matchingTrack, shouldSpeak
 import { openMicrophone } from "../lib/audio-capture";
 import { audioSegment, communicationRequest, CommunicationError } from "../lib/communication-client";
 import { clearRecoveryCopies, type ConversationCheckpoint } from "../lib/conversation-checkpoint";
-import { findMemories, memoryLabel, memoryTitle } from "../lib/memory-library";
+import { type Collection, relatedMemories, memoryTime, memoryDuration, findMemories, memoryLabel, memoryTitle } from "../lib/memory-library";
 import { persistMemory } from "../lib/memory-adapter";
 import { describeBrowserVoice, describeVoiceError, type VoiceCode } from "../lib/voice-errors";
 import { enqueueVoice, outputContext, setPlaybackOutput, setPlaybackVolume, stopPlayback, unlockPlayback } from "../lib/playback";
@@ -27,8 +27,8 @@ import { appRoute, areaAddress, type View } from "../lib/views";
 import VoiceQuestion from "./voice-question";
 import LocalConversation from "./local-conversation";
 import ExploreHome from "./explore-home";
-import { listeningStore } from "../lib/listening-store";
-import { cloudDraft, expandListening, listeningLimit, draftKey, emptyEvent, highlights, importText, readDraft, type EventInfo, type ExploreDraft, type ExploreMeta } from "../lib/explore";
+import { detachRecording, listeningStore } from "../lib/listening-store";
+import { finalKey, queuedFinals, includesCheckpoint, cloudDraft, expandListening, listeningLimit, draftKey, emptyEvent, highlights, importText, readDraft, type EventInfo, type ExploreDraft, type ExploreMeta } from "../lib/explore";
 import ConnectedWorld from "./connected-world";
 import { BuildRoom } from "./build-room";
 import { ArrowLeft, ArrowRight, Mic, AudioLines, BookOpen, Headphones, House, MessageCircle, Settings, Sparkles, Users } from "lucide-react";
@@ -92,6 +92,9 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
   const [event, setEvent] = useState(emptyEvent);
   const [personal, setPersonal] = useState("");
   const [reviewing, setReviewing] = useState(false);
+  const recordingStart=useRef<string|undefined>(undefined);
+  const jobs=useRef(new Map<string,AbortController>());
+  const [jobStatus,setJobStatus]=useState<Record<string,"saving"|"saved"|"analysis"|"done"|"failed">>({});
   const [progress, setProgress] = useState(false);
   const [recovery, setRecovery] = useState<ExploreDraft | null>(null);
   const [checkpoint, setCheckpoint] = useState<"idle"|"saved"|"failed">("idle");
@@ -105,7 +108,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
   const audioOn = view === "live" ? sessionAutoplay ?? true : preferences.autoplay;
   const timings = useRef(listeningTimings());
   const [rtcPlaying,setRtcPlaying] = useState(false);
-  const [scope,setScope] = useState<"session"|"event"|"library"|"selection">("session");
+  const [scope,setScope] = useState<"session"|"event"|"library"|"selection"|"project"|"personal">("session");
   const audioEnabled = useRef(false);
   const [processing, setProcessing] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -144,6 +147,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
     setPartialAnswer(false);
   },[selected?.id]);
   const [editingNotes, setEditingNotes] = useState(false);
+  const [editClass,setEditClass]=useState("");
   const [editTitle, setEditTitle] = useState("");
   const [editSummary, setEditSummary] = useState("");
   const [liveQuestion, setLiveQuestion] = useState("");
@@ -153,7 +157,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
   const [homeQuestion, setHomeQuestion] = useState("");
   const [question, setQuestion] = useState("");
   const [search, setSearch] = useState("");
-  const [category, setCategory] = useState<SessionKind | "all">("all");
+  const [category, setCategory] = useState<Collection>("all");
   const [answer, setAnswer] = useState("");
   const audio = useRef<HTMLAudioElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -179,7 +183,13 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
     setSync("idle");
     setRecovery(null);
     if (!owner) return;
-    try { setRecovery(readDraft(localStorage.getItem(draftKey(owner)), isLanguage)); }
+    try {
+      const pending=readDraft(localStorage.getItem(draftKey(owner)),isLanguage);
+      if(pending && !localStorage.getItem(finalKey(owner,pending.id))){
+        if(auth?.user.is_anonymous && pending.startedAt && Date.parse(pending.startedAt)+86400000<Date.now())localStorage.removeItem(draftKey(owner));
+        else setRecovery(pending);
+      }
+    }
     catch { setCheckpoint("failed"); }
   }, [owner]);
   useEffect(() => {
@@ -189,7 +199,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
     let savedContent = "";
     function write() {
       if (!owner || identity.current !== owner || !draftId.current || !(data.current.source || data.current.translation)) return;
-      const snapshot: ExploreDraft = { id:draftId.current, language: sessionLanguage ?? preferences.language, ...latestExplore.current, ...data.current,
+      const snapshot: ExploreDraft = { startedAt:recordingStart.current,id:draftId.current, language: sessionLanguage ?? preferences.language, ...latestExplore.current, ...data.current,
         moments:moments.current, segments:[...segments.current.values()].sort((a,b)=>a.start_ms-b.start_ms), revision:store.current?.revision() };
       const content = JSON.stringify([snapshot.id,snapshot.source.length,snapshot.translation.length,snapshot.personal,snapshot.event,snapshot.moments]);
       if (db && !syncing && content !== savedContent && Date.now() >= nextSync) {
@@ -277,6 +287,8 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
       setAuth(session);
       if (!session || (previous && previous !== session.user.id)) {
         questionRevision.current++;
+        for(const task of jobs.current.values()) task.abort();
+        jobs.current.clear(); setJobStatus({});
         abort.current?.abort();
         acceptingSpeech.current=false;
         audio.current?.pause();
@@ -326,6 +338,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
         setHomeQuestion("");
         setEditingNotes(false);
         setEditTitle("");
+        setEditClass("");
         setEditSummary("");
         setCompare([]);
         setCitations([]);
@@ -370,7 +383,14 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
   const userId = auth?.user.id;
   const verified = Boolean(auth && !auth.user.is_anonymous);
   useEffect(() => {
-    if (!db || !userId || !verified) return;
+    if (!db || !userId) return;
+    if(!verified){
+      let active=true;
+      void db.from("connection_profiles").select("display_name").eq("user_id",userId).maybeSingle().then(({data})=>{
+        if(active && data)setProfileName(data.display_name);
+      });
+      return ()=>{active=false};
+    }
     let current = true;
     const revision = preferenceRevision.current;
     const guest = readPreferences(localStorage, navigator.languages);
@@ -453,7 +473,8 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
         if (view === "live" && !draftId.current) setRecovery(local => {
           const same = local && items.find(item=>item.id===local.id);
           if (same && !same.notes?.explore?.listening?.pending) return null;
-          const remote = same ? cloudDraft(same) : items.map(cloudDraft).find(Boolean);
+          const remote = same ? cloudDraft(same) : items.map(cloudDraft).find(item=>item&&!jobs.current.has(item.id));
+          if(remote && jobs.current.has(remote.id))return null;
           if (!local) return remote ?? null;
           if (!remote || remote.id !== local.id) return local;
           if (local.source.startsWith(remote.source) && local.translation.startsWith(remote.translation))
@@ -532,12 +553,14 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
   }
 
   function queueSpeech(text: string, forCapture = false) {
+    const meter=timings.current;
     enqueueVoice({
       text, language, voice: voicePreference, rate: speechRate,
+      onQueue:ms=>{if(forCapture)meter.stage("queue",ms)},
       token: async () => (await db?.auth.getSession())?.data.session?.access_token,
       onPlaying: (playing) => {
         setVoicePlaying(playing);
-        if (playing && forCapture) timings.current.response("audio");
+        if (playing && forCapture) meter.response("audio");
         if (forCapture && acceptingSpeech.current && !headphones) capture.current?.pause(playing || pausedByUser.current);
       },
       onFallback: (code) => setMessage(describeBrowserVoice(code, t)),
@@ -569,6 +592,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
 
   async function deleteMemories(id?:string) {
     if(!db || !owner || identity.current!==owner) throw Error(t("Check your session.","Revisá tu sesión."));
+    if([...jobs.current.keys()].some(key=>!id || key===id)) throw Error(t("Wait for saving to finish.","Esperá a que termine el guardado."));
     setDeleting(true);
     try {
       if(!id || draftId.current===id) await store.current?.drain();
@@ -598,7 +622,11 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
       setEditTitle("");
       setEditSummary("");
       if(id) window.history.replaceState(window.history.state,"",areaAddress(new URL(location.href),view));
-      try {clearRecoveryCopies(localStorage,owner,draftKey(owner),id);}
+      try {
+        for(const key of queuedFinals(localStorage,owner,id)) localStorage.removeItem(key);
+        setJobStatus(current=>Object.fromEntries(Object.entries(current).filter(([key])=>id && key!==id)));
+        clearRecoveryCopies(localStorage,owner,draftKey(owner),id);
+      }
       catch {
         const warning=t("Cloud deletion succeeded. Clear local site data before reconnecting to prevent pending copies from syncing.","Se borró la copia en la nube. Borrá los datos locales del sitio antes de reconectar para evitar que se sincronicen copias pendientes.");
         setMessage(warning);
@@ -668,6 +696,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
     setDurationLimit(listeningLimit);
     setElapsedSeconds(recovery.elapsed);
     if (db && owner) store.current = listeningStore(db,owner,recovery.revision);
+    recordingStart.current=recovery.startedAt;
     draftId.current = recovery.id;
     segments.current = new Map(recovery.segments.map(s => [s.start_ms,s]));
     moments.current = recovery.moments;
@@ -720,6 +749,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
 
   async function summarize(session: Session) {
     const { notes } = await ai<{ notes: Notes }>("summarize", { id: session.id });
+    if(!notes?.summary?.trim()||!notes.title?.trim())throw Error(t("Retry the summary.","Reintentá el resumen."));
     if(identity.current!==owner) return;
     setSelected((current) => current?.id === session.id ? { ...current, notes } : current);
     setHistory((items) => items.map((item) => item.id === session.id ? { ...item, notes } : item));
@@ -825,27 +855,171 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
     await perform(() => summarize(session));
   }
 
-  async function finish(warning?: string) {
-    acceptingSpeech.current = false;
-    setRtcPlaying(false);
+  async function processFinal(
+    id: string,
+    initial?: ExploreDraft,
+    drain?: Promise<void>,
+    writer?: ReturnType<typeof listeningStore>,
+  ) {
+    if (!db || !owner || identity.current !== owner || jobs.current.has(id)) return;
+    const key = finalKey(owner, id);
+    const client = db;
+    const job = new AbortController();
+    jobs.current.set(id, job);
+    const valid = () => identity.current === owner && !job.signal.aborted;
+    const mark = (state: (typeof jobStatus)[string]) => {
+      if (valid()) setJobStatus((old) => ({ ...old, [id]: state }));
+    };
+    try {
+      mark("saving");
+      const finalize = async () => {
+        await drain;
+        if (!valid()) return;
+        let snapshot = initial;
+        if (!snapshot) {
+          try {
+            snapshot = readDraft(localStorage.getItem(key), isLanguage) ?? undefined;
+          } catch {}
+        }
+        if (snapshot && (snapshot.id !== id || snapshot.autoAnalyze !== true)) throw Error("Missing consent");
+        if (snapshot && snapshot.id === id) {
+          if (
+            auth?.user.is_anonymous &&
+            snapshot.startedAt &&
+            Date.parse(snapshot.startedAt) + 86400000 < Date.now()
+          ) {
+            localStorage.removeItem(key);
+            throw Error("Guest copy expired");
+          }
+          if (!snapshot.source.trim() && !snapshot.translation.trim()) {
+            localStorage.removeItem(key);
+            setMessage(t("No speech was captured.", "No se capturó voz."));
+            setJobStatus((old) => Object.fromEntries(Object.entries(old).filter(([k]) => k !== id)));
+            return;
+          }
+          if (!writer) {
+            const result = await client
+              .from("puente_sessions")
+              .select(conversationColumns)
+              .eq("owner_id", owner)
+              .eq("id", id)
+              .maybeSingle();
+            if (result.error || !valid()) throw Error();
+            const row = result.data as unknown as Session | null;
+            const prior = row && cloudDraft(row);
+            if (prior && !includesCheckpoint(snapshot, prior)) throw Error("Conflicting checkpoint");
+            if (!row && snapshot.revision) throw Error("Checkpoint removed");
+            if (!row || prior) writer = listeningStore(client, owner, prior?.revision);
+          }
+          if (writer) await writer.write({ ...snapshot, autoAnalyze: true }, true);
+        }
+        if (!valid()) return;
+        const session = await readSavedSession(id);
+        if (!session.notes?.explore?.listening?.autoAnalyze) throw Error("Missing consent");
+        mark("saved");
+        try {
+          localStorage.setItem(key, JSON.stringify({ id }));
+        } catch {}
+        setHistory((rows) =>
+          [session, ...rows.filter((r) => r.id !== id)].sort((a, b) =>
+            b.created_at.localeCompare(a.created_at),
+          ),
+        );
+        setSelected((row) => (row?.id === session.id ? session : row));
+        setRecovery((row) => (row?.id === session.id ? null : row));
+        if (!session.notes.summary) {
+          mark("analysis");
+          await summarize(session);
+        }
+        if (!valid()) return;
+        try {
+          localStorage.removeItem(key);
+        } catch {}
+        mark("done");
+      };
+      if (navigator.locks) await navigator.locks.request(key, finalize);
+      else await finalize();
+    } catch {
+      mark("failed");
+    } finally {
+      if (jobs.current.get(id) === job) jobs.current.delete(id);
+    }
+  }
 
-    stopPlayback();
-    audio.current?.pause();
+  useEffect(() => {
+    if (!owner || !online || !db) return;
+    try {
+      for (const key of queuedFinals(localStorage, owner)) {
+        const id = key.slice(finalKey(owner).length);
+        if (/^[a-f0-9-]{36}$/i.test(id)) void processFinal(id);
+      }
+    } catch {
+      /* Storage unavailable. Finalized rows also retain the consent marker. */
+    }
+  }, [owner, online]);
+
+  useEffect(() => {
+    if (!online || historyState !== "ready") return;
+    for (const row of history) {
+      if (row.notes?.explore?.listening?.autoAnalyze && !row.notes.summary && !jobStatus[row.id])
+        void processFinal(row.id);
+    }
+  }, [history, historyState, online]);
+
+  function finish(warning?: string) {
     const end = capture.current;
     if (!end) return;
     capture.current = null;
+    const controller = abort.current;
+    abort.current = null;
     if (timer.current) clearTimeout(timer.current);
-    setStatus("finishing");
-    await perform(async () => {
-      try { await end.stop(); }
-      finally {
-        abort.current?.abort();
-        setStatus("idle");
-        setDurationLimit(listeningLimit);
-      }
-      if (progress && preferences.saveAfterStop && (data.current.source || data.current.translation)) await save();
-      if (warning) setMessage(warning);
-    });
+    acceptingSpeech.current = false;
+    setRtcPlaying(false);
+    setProcessing(false);
+    audio.current?.pause();
+    const id = draftId.current;
+    const closed = detachRecording(segments, () => end.stop());
+    const writer = store.current;
+    const draining = closed.drain.finally(() => controller?.abort());
+    if (progress && owner && db && id) {
+      const snapshot: ExploreDraft = {
+        id,
+        language,
+        ...latestExplore.current,
+        ...data.current,
+        segments: [],
+        moments: moments.current,
+        revision: writer?.revision(),
+        startedAt: recordingStart.current,
+        autoAnalyze: true,
+      };
+      const persist = () => {
+        Object.assign(snapshot, closed.transcript());
+        try {
+          localStorage.setItem(finalKey(owner, id), JSON.stringify(snapshot));
+        } catch {
+          setMessage(
+            t(
+              "Local storage unavailable. Keep this tab open.",
+              "Sin espacio local. Mantené esta pestaña abierta.",
+            ),
+          );
+        }
+      };
+      persist();
+      const drain = draining
+        .catch(() => {
+          if (identity.current === owner)
+            setMessage(t("Some final words may be missing.", "Pueden faltar las últimas palabras."));
+        })
+        .finally(() => {
+          if (identity.current === owner) persist();
+        });
+      void processFinal(id, snapshot, drain, writer ?? listeningStore(db, owner));
+    } else void draining.catch(() => {});
+    closeExplore();
+    setStatus("idle");
+    if (warning) setMessage(warning);
   }
 
   async function start(resume = false) {
@@ -863,9 +1037,14 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
     setOutputIssue(false);
     if (!resume) {
       resetDraft();
+      recordingStart.current=new Date().toISOString();
       draftId.current = crypto.randomUUID();
     }
-    const prior = resume ? Math.max(elapsedSeconds*1000,...segments.current.keys()) : 0;
+    recordingStart.current??=new Date().toISOString();
+    const trackMap=segments.current;
+    const foreground=()=>trackMap===segments.current && !controller.signal.aborted;
+    const requestStart=performance.now();
+    const prior = resume ? Math.max(elapsedSeconds*1000,...trackMap.keys()) : 0;
     if (prior>=durationLimit*1000) { setMessage(t("Session limit reached.","Se alcanzó el límite de la sesión.")); return; }
     setReviewing(false);
     setSessionLanguage(language);
@@ -884,7 +1063,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
     setSegmented(fallback);
     let detectedSource="";
     const detect = localLanguage(controller.signal,code=>{
-      if (sourceOverride==="auto" && isLanguage(code)) { detectedSource=code; setMatching(false); setDetected(code); }
+      if (foreground() && sourceOverride==="auto" && isLanguage(code)) { detectedSource=code; setMatching(false); setDetected(code); }
     });
     try {
       localStorage.setItem("puente-listen:"+owner,JSON.stringify({language,source:sourceOverride,audio:audioOn,captions:sessionCaptions??preferences.captions}));
@@ -898,17 +1077,18 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
       setStatus("idle");
       return;
     }
+    timings.current.stage("capture",performance.now()-requestStart);
     const release = () => mic.getTracks().forEach(track=>track.stop());
     controller.signal.addEventListener("abort",release,{once:true});
     if (controller.signal.aborted) { release(); return; }
     let bridging = false;
     const timeline = () => {
-      const ordered = [...segments.current.values()].sort((a,b)=>a.start_ms-b.start_ms);
+      const ordered = [...trackMap.values()].sort((a,b)=>a.start_ms-b.start_ms);
       setTranscript({source:ordered.map(s=>s.source).join(""),translation:ordered.map(s=>s.translation).join("")},true);
     };
     const beginSegments = (offset = prior + (resume ? 1 : 0), buffer = false) => recordSegments(
       async (blob, startMs) => {
-        setProcessing(true);
+        if(foreground())setProcessing(true);
         try {
           const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(65000)]);
           if (!navigator.onLine) await new Promise<void>((resolve,reject)=>{
@@ -917,34 +1097,39 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
             window.addEventListener("online",online,{once:true});
             signal.addEventListener("abort",cancel,{once:true});
           });
-          const {source,translation,sourceLanguage} = await audioSegment(blob,language,token,signal,"translate",sourceOverride==="auto"?undefined:sourceOverride,undefined,undefined,data.current.source.slice(-400));
+          const {source,translation,sourceLanguage} = await audioSegment(blob,language,token,signal,"translate",sourceOverride==="auto"?undefined:sourceOverride,undefined,undefined,foreground()?data.current.source.slice(-400):undefined);
           if (controller.signal.aborted || !source.trim()) return;
           const start_ms=offset+startMs;
-          if (segments.current.has(start_ms)) return;
+          if (trackMap.has(start_ms)) return;
+          trackMap.set(start_ms,{start_ms,sourceLanguage:sourceLanguage || (sourceOverride==="auto"?undefined:sourceOverride),source:source+"\n",translation:translation+"\n"});
+          if(!foreground()) return;
           timings.current.response("source");
           if (translation.trim()) timings.current.response("translation");
           if (sourceLanguage && (!buffer || bridging)) setDetected(sourceLanguage);
           if ((!buffer || bridging) && (audio.current && !pausedByUser.current && acceptingSpeech.current && audioEnabled.current) && shouldSpeak(source,translation,sourceLanguage || sourceOverride,language)) queueSpeech(translation,true);
-          segments.current.set(start_ms,{start_ms,sourceLanguage:sourceLanguage || (sourceOverride==="auto"?undefined:sourceOverride),source:source+"\n",translation:translation+"\n"});
           timeline();
-        } finally { setProcessing(false); }
+        } finally { if(foreground())setProcessing(false); }
       },
       error=>{
+        if(!foreground())return;
         const warning = error instanceof CommunicationError && error.status===429
           ? t("Audio translation limit reached.","Alcanzaste el límite de traducción de audio.")
           : t("Audio interrupted. Some fragments may be missing.","Audio interrumpido. Pueden faltar fragmentos.");
         if (buffer && !bridging) { setMessage(warning); return; }
         if (capture.current) void finish(warning);
         else setMessage(warning);
-      },controller.signal,{context:outputContext(),inputStream:mic,maxPending:7,level:setMicLevel,skipSilence:true,adaptive:true});
+      },controller.signal,{context:outputContext(),inputStream:mic,maxPending:7,level:value=>{if(foreground())setMicLevel(value)},skipSilence:true,adaptive:true});
     try {
       liveStarted.current=Date.now();
       const player=audio.current;
       const cycle = fallback ? await beginSegments() : await listeningCycle({
         signal:controller.signal,renewalMs,online:()=>navigator.onLine,remainingMs:()=>remaining-(Date.now()-liveStarted.current),
-        bridge:()=>beginSegments(Math.max(elapsed(),...Array.from(segments.current.keys(),x=>x+1)),true),
+        bridge:()=>beginSegments(Math.max(elapsed(),...Array.from(trackMap.keys(),x=>x+1)),true),
         notify(state) {
-          if (controller.signal.aborted) return;
+          if (!foreground()) {
+            if(state==="gap" && identity.current===owner)setMessage(t("Some final words may be missing.","Pueden faltar las últimas palabras."));
+            return;
+          }
           bridging = state==="bridge" || state==="segments";
           setSegmented(bridging);
           setMatching(false);
@@ -963,34 +1148,36 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
           let base = 0;
           let last=0;
           let draining=false;
+          const connecting=performance.now();
           const peer=await listen(
             async () => (await ai<{value:string}>("live",{language},signal)).value,
             player,(side,delta)=>{
               if (!base || signal.aborted) return;
-              if (!draining && delta.trim()) {
+              if (foreground() && !draining && delta.trim()) {
                 if (side==="source") detect(data.current.source.slice(-120)+delta);
-                if (side==="source" || (segments.current.get(last)?.translation.length??0)+delta.length>=5)
-                  timings.current.response(side);
+                timings.current.response(side);
               }
               const start_ms=draining ? last || base : Math.max(last,base+Math.floor(Math.max(0,elapsed()-base)/15000)*15000);
               last=start_ms;
-              const segment=segments.current.get(start_ms) ?? {start_ms,...blank};
+              const segment=trackMap.get(start_ms) ?? {start_ms,...blank};
               const updated={...segment,sourceLanguage:detectedSource || (sourceOverride==="auto"?undefined:sourceOverride),[side]:segment[side]+delta};
-              segments.current.set(start_ms,updated);
+              trackMap.set(start_ms,updated);
+              if(!foreground())return;
               if(!draining && sourceOverride==="auto" && !detectedSource && updated.translation.length>=18)
                 setMatching(matchingTrack(updated.source,updated.translation));
-              if (start_ms===Array.from(segments.current.keys()).at(-1)) {
+              if (start_ms===Array.from(trackMap.keys()).at(-1)) {
                 setTranscript({...data.current,[side]:data.current[side]+delta},true);
               } else timeline();
-            },lost,signal,{context:outputContext(),inputStream:mic,standby:true,level:setMicLevel,
+            },lost,signal,{context:outputContext(),inputStream:mic,standby:true,level:value=>{if(foreground())setMicLevel(value)},
               audioActivity:playing=>{
-                if (draining || signal.aborted) return;
+                if (!foreground() || draining || signal.aborted) return;
                 if (playing) timings.current.response("audio");
                 setRtcPlaying(playing);
               },
-              outputBlocked:()=>{if(audioEnabled.current) setOutputIssue(true);}});
+              outputBlocked:()=>{if(foreground() && audioEnabled.current) setOutputIssue(true);}});
+          if(foreground())timings.current.stage("connect",performance.now()-connecting);
           return {...peer,drain(){ draining=true; return peer.drain(); },activate(paused:boolean) {
-            base=Math.max(1,elapsed(),...Array.from(segments.current.keys(),x=>x+1));
+            base=Math.max(1,elapsed(),...Array.from(trackMap.keys(),x=>x+1));
             peer.activate(paused);
           }};
         },
@@ -1101,7 +1288,8 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
   const lockNavigation=active || busy || deleting || navigationLocked;
   const activeSection = navigation.find(([id]) => id === view)!;
   const displaySearch = search.trim().toLocaleLowerCase();
-  const visibleHistory=useMemo(()=>findMemories(history,category,search),[history,category,search]);
+  const related=useMemo(()=>selected?relatedMemories(selected,history):[],[selected,history]);
+  const visibleHistory=useMemo(()=>findMemories(history,category,search).sort((a,b)=>Date.parse(memoryTime(b))-Date.parse(memoryTime(a))),[history,category,search]);
   const latestMemory=historyState==="ready" && history.find(item=>!item.notes?.explore?.listening?.pending);
   const historyStatus=!db || (!auth && guestStatus!=="loading") ? <small>{t("Sign in to load memories.","Iniciá sesión para ver tus recuerdos.")}</small> : historyState==="loading" ? <small role="status">{t("Loading memories…","Cargando recuerdos…")}</small>
     : historyState==="error" ? <button onClick={()=>setRefreshHistory(n=>n+1)}>{t("Could not load memories. Retry","No se pudieron cargar los recuerdos. Reintentar")}</button> : null;
@@ -1115,19 +1303,24 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
           <button className="brand" onClick={() => switchView("home")} disabled={lockNavigation}>
             <img src="/icon.svg" alt="" width="31" height="31" /><span>PUENTE</span>
           </button>
+        </div>
+        <div className="header-actions">
           <button className="profile-button" onClick={() => { setSettingsSection("account"); switchView("settings"); }} disabled={lockNavigation}>
             {verified ? <><span className="profile-avatar" aria-hidden="true">{(profileName || auth?.user.email || "P").trim().slice(0, 2).toUpperCase()}</span>
               <span>{profileName || auth?.user.email?.split("@")[0] || t("Profile", "Perfil")}</span></>
               : t("Sign in", "Iniciar sesión")}
           </button>
-        </div>
         <button className="quiet icon-button" onClick={() => switchView("settings")} disabled={lockNavigation}
-          aria-label={t("Settings", "Ajustes")}><Settings size={19} /></button>
+          aria-label={t("Settings", "Ajustes")}><Settings size={19} /></button></div>
       </header>
       <main className="main" id="main-content">
         <section className="content" ref={panel} tabIndex={-1} aria-label={t(activeSection[1], activeSection[2])}>
           <AreaNav view={view} go={switchView} disabled={lockNavigation} t={t}/>
           {!online && <p role="status" className="notice">{t("Offline. Reconnect to use communication services.", "Sin conexión. Reconectate para usar los servicios de comunicación.")}</p>}
+          {view==="live" && !exploreOpen && Object.entries(jobStatus).slice(-5).map(([id,state])=>
+            <div className="actions" key={id}><span role="status">{history.find(item=>item.id===id)?.notes?.title || t("Listening","Escucha")} · {
+              state==="saving"?t("Saving…","Guardando…"):state==="saved"?t("Saved","Guardado"):state==="analysis"?t("Saved · preparing summary…","Guardado · resumen en preparación…"):state==="done"?t("Processing complete","Procesamiento completado"):t("Check your saved copy and retry","Revisá la copia y reintentá")}</span>
+              {state==="failed"&&<button onClick={()=>void processFinal(id)}>{t("Retry","Reintentar")}</button>}</div>)}
           {message && <p role="status" className="notice">{message}</p>}
           {view === "home" ? <div className="stack home-content">
             <section className="orbital-home">
@@ -1173,16 +1366,16 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
             account={<div className="stack"><h2>{t("Account", "Cuenta")}</h2>
               {verified && <div className="actions"><span className="profile-avatar" aria-hidden="true">{(profileName || auth?.user.email || "P").slice(0, 2).toUpperCase()}</span>
                 <strong>{profileName || auth?.user.email?.split("@")[0]}</strong></div>}
-              {auth?.user.is_anonymous && <p className="notice">{t("Guest mode. Your history is tied to this browser until you link an account.", "Modo invitado. El historial queda vinculado a este navegador hasta que vincules una cuenta.")}</p>}
-              {db && auth ? <ConnectionAccount key={auth.user.id} db={db} user={auth.user} language={preferences.language} voice={preferences.voice} t={t}
-                onNameChange={name=>{if(identity.current===auth.user.id) setProfileName(name);}}
+              {auth?.user.is_anonymous && <p className="notice">{t("Guest access to new personal memories lasts 24 hours on this browser. Link your account to keep access.", "Como invitado accedés a los recuerdos nuevos durante 24 horas en este navegador. Vinculá tu cuenta para conservar el acceso.")}</p>}
+              {db ? <ConnectionAccount onGuest={()=>switchView(new URLSearchParams(location.search).has("room")?"build":new URLSearchParams(location.search).has("connect")?"connect":"home")} key={owner+":"+verified} db={db} user={auth?.user} language={preferences.language} voice={preferences.voice} t={t}
+                onNameChange={name=>{if(owner && identity.current===owner) setProfileName(name);}}
                 onSignOut={async () => {
                   const { error } = await db.auth.signOut();
                   if (error) throw error;
                   setGuestStatus("loading");
                   retryGuest((value) => value + 1);
                 }}
-                applyPreferences={(nextLanguage, nextVoice) => identity.current===auth.user.id && changePreferences({ language: nextLanguage, voice: nextVoice as Preferences["voice"] })} />
+                applyPreferences={(nextLanguage, nextVoice) => owner && identity.current===owner && changePreferences({ language: nextLanguage, voice: nextVoice as Preferences["voice"] })} />
               : <p className="muted">{t("Account service is unavailable.", "El servicio de cuenta no está disponible.")}</p>}
             </div>}
             saveAccount={db && auth && verified ? async () => {
@@ -1243,11 +1436,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
                 setGuestStatus("loading");
                 retryGuest((value) => value + 1);
               }}>{t("Retry", "Reintentar")}</button></div>}
-            </section> : view === "build" && auth.user.is_anonymous ? <section className="surface stack">
-              <h2>{t("Use a verified account", "Usá una cuenta verificada")}</h2>
-              <p>{t("Link an email to open private conversations and spaces while keeping your guest memories.", "Vinculá un correo para abrir conversaciones y espacios sin perder los recuerdos de invitado.")}</p>
-              <div><button className="primary" onClick={() => switchView("settings")}>{t("Open account settings", "Abrir ajustes de cuenta")}</button></div>
-            </section> : view === "build" ? <BuildRoom onLock={setNavigationLocked} key={`${view}:${auth.user.id}`} db={db} userId={auth.user.id} ai={ai} t={t} defaultLanguage={language} preferences={preferences} profileName={profileName} updatePreferences={changePreferences} onSave={saveRoomConversation} /> : view === "live" ? !exploreOpen ?
+            </section> : view === "build" ? <BuildRoom guest={auth.user.is_anonymous} onLock={setNavigationLocked} key={`${view}:${auth.user.id}`} db={db} userId={auth.user.id} ai={ai} t={t} defaultLanguage={language} preferences={preferences} profileName={profileName} updatePreferences={changePreferences} onSave={saveRoomConversation} /> : view === "live" ? !exploreOpen ?
               <ExploreHome sessions={history} t={t} open={item => { const pending = cloudDraft(item); if (pending) reviewDraft(pending); else openSession(item); }} begin={beginExplore}
                 recover={recovery ? () => reviewDraft(recovery) : undefined} discard={() => {
                   if (window.confirm(t("Delete the draft from this device?", "¿Eliminar el borrador de este dispositivo?"))) { discardRecovery(); setMessage(""); }
@@ -1320,9 +1509,10 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
                   </div></details>
                   {(!canRecover || progress && elapsedSeconds<listeningLimit) && <>
                     <label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>
-                      {canRecover ? t("Everyone agrees to resume sending audio to OpenAI and saving text privately.","Todos aceptan retomar el envío de audio a OpenAI y el guardado privado de texto.") : t("Everyone agrees to send audio to OpenAI for translation. PUENTE does not save audio.","Todos aceptan enviar audio a OpenAI para traducirlo. PUENTE no guarda el audio.")}</label>
+                      {canRecover ? t("Everyone agrees to resume sending audio to OpenAI, save text privately and organize it with AI.","Todos aceptan retomar el envío de audio a OpenAI, guardar el texto y organizarlo con IA.") : t("Everyone agrees to send audio to OpenAI for translation. PUENTE does not save audio.","Todos aceptan enviar audio a OpenAI para traducirlo. PUENTE no guarda el audio.")}</label>
                     {!canRecover && <label className="check"><input type="checkbox" checked={progress} onChange={e=>setProgress(e.target.checked)}/>
-                      {preferences.saveAfterStop ? t("Save text privately in the cloud and on this device. Add to Memory on finish.","Guardar texto privado en la nube y en este dispositivo. Añadir a Memoria al finalizar.") : t("Save a private text draft in the cloud and on this device. Finalize manually.","Guardar un borrador privado en la nube y en este dispositivo. Finalizar manualmente.")}</label>}
+                      {t("Save text privately and automatically organize it with AI on finish. Without this permission, finishing discards the text.","Guardar texto privado y organizarlo con IA al finalizar. Sin este permiso, al finalizar se descarta el texto.")}
+                      {auth.user.is_anonymous && t(" Guest access lasts 24 hours on this browser."," El acceso de invitado dura 24 horas en este navegador.")}</label>}
                     <button className="primary listen-start" disabled={busy || !consent} onClick={()=>void start(canRecover)}><Headphones size={20}/>{canRecover ? t("Continue listening","Continuar escuchando") : t("Start listening","Comenzar a escuchar")}</button>
                   </>}
                 </div>}
@@ -1399,8 +1589,8 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
               {(mode==="text" || active || canRecover) && <label className="explore-personal">{t("My notes","Mis notas")}<textarea disabled={busy} rows={2} maxLength={4000} value={personal} placeholder={t("Write down an idea or question…","Anotá una idea o pregunta…")} onChange={e=>setPersonal(e.target.value)}/></label>}
               {mode==="mic" && (active || canRecover) && <details className="listen-metrics">
                 <summary>{t("Response times","Tiempos de respuesta")}</summary>
-                <small>{t("Local estimates after speech starts, in milliseconds.","Estimaciones locales desde el inicio de voz, en milisegundos.")}</small>
-                {timings.current.report().map(row=><p key={row.key}>{row.key==="audio" ? t("Audio","Audio") : row.key==="source" ? t("Captions","Subtítulos") : t("Translation","Traducción")} · {row.n ? "p50 "+row.p50+" · p95 "+row.p95+" · n="+row.n : t("No samples","Sin muestras")}</p>)}
+                <small>{t("Milliseconds. Captions, translation and audio from voice onset. Setup and queue measured separately.","Milisegundos. Subtítulos, traducción y audio desde el inicio de voz. Conexión y cola por separado.")}</small>
+                {timings.current.report().map(row=><p key={row.key}>{row.key==="connect"?t("Connection","Conexión"):row.key==="capture"?t("Microphone","Micrófono"):row.key==="queue"?t("Playback queue","Cola de reproducción"):row.key==="audio" ? t("Audio","Audio") : row.key==="source" ? t("Captions","Subtítulos") : t("Translation","Traducción")} · {row.n ? "p50 "+row.p50+" · p95 "+row.p95+" · n="+row.n : t("No samples","Sin muestras")}</p>)}
               </details>}
               {mode === "mic" && (draft.source || draft.translation) && <form className="surface stack" onSubmit={(event) => {
                 event.preventDefault();
@@ -1442,16 +1632,30 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
                 <label>{t("Search sessions", "Buscar sesiones")}<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
                 {historyStatus}
                 {historyState==="ready" && history.length === 0 && <p className="muted">{t("Your saved sessions will appear here.", "Tus sesiones guardadas van a aparecer acá.")}</p>}
-                {history.length>0 && <label>{t("Collection", "Colección")}<select value={category} onChange={(event) => setCategory(event.target.value as SessionKind | "all")}>
+                {history.length>0 && <label>{t("Collection", "Colección")}<select value={category} onChange={(event) => setCategory(event.target.value as Collection)}>
                   <option value="all">{t("All", "Todo")}</option>
                   <option value="event">{t("Explore", "Explorar")}</option>
                   <option value="conversation">{t("Connect", "Conectar")}</option>
-                  <option value="team">{t("Build", "Construir")}</option>
+                  <option value="team">{t("Projects","Proyectos")}</option>
+                  <option value="events">{t("Events","Eventos")}</option>
+                  <option value="listening">{t("Listening sessions","Sesiones de escucha")}</option>
+                  <option value="ideas">{t("Ideas","Ideas")}</option>
+                  <option value="lessons">{t("Lessons","Aprendizajes")}</option>
+                  <option value="actions">{t("Actions","Acciones")}</option>
                 </select></label>}
                 {(displaySearch || category !== "all") && visibleHistory.length === 0 && history.length > 0 && <p className="muted">{t("No matches in loaded memories.", "Sin coincidencias en los recuerdos cargados.")}</p>}
-                {visibleHistory.map((item) => <button key={item.id} aria-pressed={selected?.id === item.id} disabled={busy} onClick={() => {
-                  openSession(item, view === "assistant" ? "assistant" : "memory");
-                }}><strong>{memoryTitle(item,t)}</strong><small>{memoryLabel(item,t)} · {new Date(item.created_at).toLocaleString(es ? "es" : "en")}</small></button>)}
+                {visibleHistory.map((item,index)=>{
+                  const date=new Date(memoryTime(item));
+                  const locale=es?"es":"en";
+                  return <div className="memory-entry" key={item.id}>
+                    {(!index||date.toDateString()!==new Date(memoryTime(visibleHistory[index-1])).toDateString())&&
+                      <h3>{date.toLocaleDateString(locale,{dateStyle:"long"})}</h3>}
+                    <button aria-pressed={selected?.id===item.id} disabled={busy} onClick={()=>openSession(item,view==="assistant"?"assistant":"memory")}>
+                      <strong>{memoryTitle(item,t)}</strong>
+                      <small>{[date.toLocaleTimeString(locale,{hour:"2-digit",minute:"2-digit"}),memoryLabel(item,t),memoryDuration(item)].filter(Boolean).join(" · ")}</small>
+                    </button>
+                  </div>
+                })}
                 {moreHistory&&historyState==="ready"&&<button disabled={busy} onClick={()=>void perform(async()=>{
                   const page=await readHistoryPage(history.length);
                   if(identity.current!==owner) return;
@@ -1462,7 +1666,13 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
               {selected && <article tabIndex={-1} className="surface stack">
                 <div><button disabled={busy} className="quiet" onClick={()=>switchView(selected.kind==="team"?"build":selected.kind==="conversation"?"connect":"live")}>
                   {memoryLabel(selected,t)} <ArrowRight size={15}/></button><h3>{memoryTitle(selected,t)}</h3>
-                  <time className="muted" dateTime={selected.created_at}>{new Date(selected.created_at).toLocaleString(es ? "es" : "en")}</time>
+                  <time className="muted" dateTime={memoryTime(selected)}>{new Date(memoryTime(selected)).toLocaleString(es ? "es" : "en")}</time>
+                  {selected.notes?.classification && <p className="memory-topic">{selected.notes.classification}</p>}
+                  {related.length>0 && <details><summary>{t("Names mentioned in this session","Nombres mencionados en esta sesión")}</summary>
+                    {related.map(row=><button className="quiet" key={row.id} onClick={()=>openSession(row)}>{row.notes?.project?.name || row.notes?.explore?.event.name}<ArrowRight size={15}/></button>)}
+                  </details>}
+                  {selected.notes?.project && <p>{selected.notes.project.name}</p>}
+                  {selected.notes?.explore?.listening && <p className="muted">{[memoryDuration(selected),[...new Set(selected.notes.explore.listening.segments.map(x=>x.sourceLanguage).filter(isLanguage))].map(displayLanguage).join(", "),displayLanguage(selected.language)].filter(Boolean).join(" · ")}</p>}
                   {selected.kind==="team"&&Array.isArray(selected.room_context)&&selected.room_context.length>0&&
                     <details><summary>{t("Project at the time of saving","Proyecto al momento de guardar")}</summary>
                       <ul>{selected.room_context.map((item,index)=>item&&typeof item.body==="string"?
@@ -1479,6 +1689,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
                   <div className="actions">
                     <button className="quiet" onClick={() => downloadJson(`puente-${selected.id}.json`, selected)}>{t("Export session", "Exportar sesión")}</button>
                     {selected.notes?.summary && !editingNotes && <button className="quiet" onClick={() => {
+                      setEditClass(selected.notes?.classification??"");
                       setEditTitle(selected.notes?.title ?? "");
                       setEditSummary(selected.notes?.summary ?? "");
                       setEditingNotes(true);
@@ -1495,7 +1706,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
                 </div>
                 {editingNotes && selected.notes && <form className="stack" onSubmit={(event) => {
                   event.preventDefault();
-                  const notes = { ...selected.notes!, title: editTitle.trim(), summary: editSummary.trim() };
+                  const notes = { ...selected.notes!, classification:editClass.trim(), title: editTitle.trim(), summary: editSummary.trim() };
                   if (!notes.title || !notes.summary) return;
                   void perform(async () => {
                     const { error } = await db.from("puente_sessions").update({ notes }).eq("id", selected.id).eq("owner_id", auth.user.id).select("id").single();
@@ -1507,6 +1718,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
                   });
                 }}>
                   <label>{t("Title", "Título")}<input required maxLength={160} value={editTitle} onChange={(event) => setEditTitle(event.target.value)} /></label>
+                  <label>{t("Topic","Clasificación")}<input maxLength={100} value={editClass} onChange={e=>setEditClass(e.target.value)}/></label>
                   <label>{t("Summary", "Resumen")}<textarea required rows={5} maxLength={6000} value={editSummary} onChange={(event) => setEditSummary(event.target.value)} /></label>
                   <div className="actions"><button className="primary" disabled={busy}>{t("Save changes", "Guardar cambios")}</button>
                     <button type="button" disabled={busy} onClick={() => setEditingNotes(false)}>{t("Cancel", "Cancelar")}</button></div>
@@ -1520,7 +1732,7 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
                       <h4>{t(label[0], label[1])}</h4><ul>{items.map((item, index) => <li key={index}>{item}</li>)}</ul>
                     </section> : null;
                   })}
-                </div> : selected.notes?.explore?.listening?.pending ? <p>{t("Draft · finalize in Explore","Borrador · finalizá en Explorar")}</p> : <div><button disabled={busy} onClick={() => void perform(() => summarize(selected))}>{busy ? t("Working…", "Procesando…") : t("Generate summary", "Generar resumen")}</button></div>}
+                </div> : selected.notes?.explore?.listening?.pending ? <p>{t("Draft · finalize in Explore","Borrador · finalizá en Explorar")}</p> : <div><button disabled={busy||jobs.current.has(selected.id)} onClick={() => void perform(() => summarize(selected))}>{busy ? t("Working…", "Procesando…") : t("Generate summary", "Generar resumen")}</button></div>}
                 <details><summary>{t("Transcripts", "Transcripciones")}</summary><div className="transcripts">
                   <div><h4>{t("Translation", "Traducción")}</h4><p lang={selected.language}>{selected.translation || "…"}</p></div>
                   <div><h4>{t("Original", "Original")}</h4><p>{selected.source || "…"}</p></div>
@@ -1556,6 +1768,8 @@ export default function PuenteApp({ initialView, initialLocale }: { initialView:
                       <option value="session">{t("This session","Esta sesión")}</option>
                       {selected.notes?.explore?.event.name && <option value="event">{t("This event","Este evento")}</option>}
                       {selected.kind==="event"&&<option value="library">{t("My saved Explore sessions","Mis sesiones guardadas de Explorar")}</option>}
+                      {selected.kind==="team"&&selected.notes?.project?.id&&<option value="project">{t("Saved copies of this project","Copias guardadas de este proyecto")}</option>}
+                      <option value="personal">{t("All my personal memories","Toda mi memoria personal")}</option>
                       <option value="selection">{t("Compare selected memories","Comparar recuerdos elegidos")}</option>
                     </select>
                     {scope!=="session" && <small>{t("Relevant excerpts from saved sessions are sent to OpenAI.","Se envían a OpenAI fragmentos de las sesiones guardadas.")}</small>}

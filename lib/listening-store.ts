@@ -40,3 +40,21 @@ export function listeningStore(db: SupabaseClient, owner: string, initial?: stri
     },
   };
 }
+
+// Never attach a late result to the next recording. The closed track is still
+// populated by the original transport until its final messages have drained.
+export function detachRecording(
+  tracks:{current: Map<number,ExploreDraft["segments"][number]>},
+  stop:()=>Promise<void>,
+){
+  const closed = tracks.current;
+  tracks.current = new Map();
+  const drain = stop();
+  return {
+    drain,
+    transcript(){
+      const segments=[...closed.values()].sort((a,b)=>a.start_ms-b.start_ms);
+      return {segments,source:segments.map(row=>row.source).join(""),translation:segments.map(row=>row.translation).join("")};
+    }
+  };
+}

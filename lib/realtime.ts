@@ -33,7 +33,7 @@ export async function listen(
   let activated = !options?.standby;
   let incoming: MediaStream | undefined;
   function attach() {
-    if (!activated || !incoming || closed) return;
+    if (!activated || !incoming || closed || closing) return;
     audio.srcObject = incoming;
     void audio.play().catch(() => options?.outputBlocked());
   }
@@ -142,9 +142,10 @@ export async function listen(
       if (peer.connectionState === "failed") lost();
       if (peer.connectionState === "disconnected") disconnectTimer = setTimeout(lost, 4000);
     };
-    const offer = await peer.createOffer();
-    await peer.setLocalDescription(offer);
-    const clientSecret = await secret();
+    const [offer, clientSecret] = await Promise.all([
+      peer.createOffer().then(async offer=>{await peer.setLocalDescription(offer);return offer;}),
+      secret(),
+    ]);
     signal.throwIfAborted();
     const readySignal = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
     const ready = new Promise<void>((resolve, reject) => {
@@ -166,6 +167,7 @@ export async function listen(
 
     const stop = async () => {
       closing = true;
+      if(audio.srcObject===incoming)audio.srcObject=null;
       stream.getTracks().forEach((track) => track.stop());
       try {
         if (channel.readyState === "open") {

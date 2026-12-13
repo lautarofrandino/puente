@@ -13,7 +13,7 @@ test("duration and token estimates are additive without rounding per call", () =
       voiceInput: 1000000,
       voiceOutput: 1000000,
     }).toFixed(2),
-    "13.21",
+    process.env.PUENTE_REALTIME_SPEECH==="1"?"21.21":"13.21",
   );
 });
 test("unrecognized and negative usage cannot produce a misleading estimate", () => {
@@ -24,6 +24,7 @@ test("the announced shutdown of a configured model prevents a green release chec
   const warnings = [];
   t.mock.method(console, "warn", (message) => warnings.push(message));
   checkModels("2026-12-12");
+  if(process.env.PUENTE_REALTIME_SPEECH==="1"){assert.equal(warnings.length,0);return;}
   assert.equal(warnings.length, 1);
   assert.throws(() => checkModels("2027-01-06"), /announced shutdown/);
 });

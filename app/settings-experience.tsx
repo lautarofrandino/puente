@@ -220,8 +220,6 @@ export default function SettingsExperience({ value, change, t, account, section,
         </>}
         {section === "privacy" && <>
           <h2>{t("Privacy and memory", "Privacidad y memoria")}</h2>
-          <label className="check"><input type="checkbox" checked={value.saveAfterStop} onChange={(event) => change({ saveAfterStop: event.target.checked })} />
-            {t("Finalize authorized listening drafts in Memory on finish", "Finalizar en Memoria los borradores autorizados al terminar la escucha")}</label>
           <p className="muted">{t("Recording consent is requested each time. Puente stores authorized text and notes. Voice recordings are not stored here.", "Se solicita consentimiento para cada grabación. Puente guarda texto y notas autorizados. Las grabaciones de voz no se almacenan aquí.")}</p>
           <p className="muted">{t("Invited members can read shared room content. Personal exports and deletion apply only to your own memory.", "Las personas invitadas pueden leer el contenido compartido de sus salas. La exportación y eliminación personales se aplican a tu propia memoria.")}</p>
           <div className="actions">{exportData && <button disabled={busy} onClick={() => void run(exportData, t("Export ready.", "Exportación lista."))}>{t("Export personal memory", "Exportar memoria personal")}</button>}

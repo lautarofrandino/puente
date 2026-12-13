@@ -120,3 +120,17 @@ test("signed-in Spanish shell renders every area with the real navigation and la
     assert.doesNotMatch(html,/undefined|>null</);
   }
 });
+
+test("anonymous users see Build actions and optional account controls",()=>{
+ const App=load("../app/puente-app.tsx",{
+    "./area-nav":load("../app/area-nav.tsx"),
+    "./build-room":load("../app/build-room.tsx"),
+    "@supabase/supabase-js":{createClient:()=>({})},
+  },s=>s.replace("useState<AuthSession | null>(null)",'useState({user:{id:"guest",is_anonymous:true}})')).default;
+ const html=renderToStaticMarkup(createElement(App,{initialView:"build",initialLocale:"es"}));
+ for(const label of ["Crear espacio","Unirme","24 horas"])assert.ok(html.includes(label));
+ assert.doesNotMatch(html,/cuenta verificada/);
+ const Account=load("../app/connection-account.tsx").default;
+ const account=renderToStaticMarkup(createElement(Account,{db:{},user:{id:"guest",is_anonymous:true},t:(_,es)=>es}));
+ for(const label of ["Continuar con Google","Continuar como invitado","Crear cuenta","Vincular Google","Olvidaste","Foto privada"])assert.ok(account.includes(label),label);
+});

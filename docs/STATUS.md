@@ -1,5 +1,13 @@
 # PUENTE — 12 de diciembre de 2026
 
+## Fase 9 · Refinamiento local
+
+[Estado e instrucciones](FASE_9.md). El usuario confirmó 21 verdaderos de fase 8. Cambiaron acceso de invitados, perfil, escucha, guardado, Memoria y transporte opcional de voz. Nueva migración incremental pendiente de prueba y aplicación en desarrollo. Pasaron 129 pruebas controladas. Siguen pendientes proveedores, dispositivos, RLS real y auditoría online.
+
+### Revisión previa a publicación
+
+Se repitió npm run check:release con 129 pruebas aprobadas, TypeScript, compilación, 21 solicitudes locales y escaneo de secretos. La auditoría completa y la de producción no obtuvieron respuesta de npm por DNS. Sin conexión a GitHub o Vercel ni sesión de administración de Supabase. No se ejecutó SQL remoto. Antes de publicar, identificar el entorno, consultar phase9_readiness.sql y seguir el protocolo de fase 9. Siguen pendientes la validación del proveedor de voz y la aceptación con identidades y dispositivos independientes.
+
 ## Fase 8 · Candidata local, publicación bloqueada
 
 [Informe y protocolo único](FASE_8.md). Pasaron 116 pruebas, TypeScript, build, 21 solicitudes en proceso y escaneo de secretos. Texto migrado localmente a Luna. Medición opcional y pausa del tablero al perder acceso. Sin SQL, despliegues, cambios de credenciales ni integración externa. Siguen pendientes el relevo de Speech antes del 06/01/2027, la verificación del esquema incremental, la auditoría npm en línea, GitHub, Vercel y las pruebas HTTPS de aislamiento y audio con dispositivos.

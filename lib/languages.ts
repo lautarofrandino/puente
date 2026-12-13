@@ -22,7 +22,7 @@ export const memoryFields = {
   tasks: ["Tasks", "Tareas"],
 } as const;
 
-export type Notes = { explore?: ExploreMeta; title: string; summary: string } & Record<keyof typeof memoryFields, string[]>;
+export type Notes = { classification?:string; project?:{id:string;name:string}; explore?: ExploreMeta; title: string; summary: string } & Record<keyof typeof memoryFields, string[]>;
 
 export type SessionKind = "event" | "conversation" | "team";
 

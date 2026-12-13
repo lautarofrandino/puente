@@ -1,5 +1,7 @@
 # PUENTE · Fase 7 · Preparación para el lanzamiento
 
+> [Fase 9](FASE_9.md) contiene las condiciones vigentes, el único SQL nuevo, OAuth, pruebas de voz y protocolo de aceptación.
+
 > Documento histórico de fase 7. El [informe de fase 8](FASE_8.md) reemplaza estas tarifas, modelos y pasos de aceptación.
 
 Revisión del 12 de diciembre de 2026. El build pasó los controles locales. La aceptación en desarrollo HTTPS sigue pendiente. No publicar en producción sobre la base de este informe.

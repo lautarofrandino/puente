@@ -12,10 +12,12 @@ export function shouldSpeak(original:string, translated:string, source:string | 
 // These are local signal timings, not a judgment about semantic quality.
 export function listeningTimings() {
   type Key="source"|"translation"|"audio";
-  const values:Record<Key,number[]>={source:[],translation:[],audio:[]};
+  type Stage="connect"|"capture"|"queue";
+  const values:Record<Key|Stage,number[]>={source:[],translation:[],audio:[],connect:[],capture:[],queue:[]};
   let onset=-1, voice=-Infinity;
   const seen=new Set<Key>();
   return {
+    stage(key:Stage,ms:number){if(Number.isFinite(ms)&&ms>=0)values[key].push(Math.round(ms));},
     level(level:number,now=performance.now()){
       if(level<.055) return;
       if(now-voice>=1800){ onset=now; seen.clear(); }
@@ -27,7 +29,7 @@ export function listeningTimings() {
       values[key].push(Math.round(now-onset));
     },
     report(){
-      return (["source","translation","audio"] as const).map(key=>{
+      return (["source","translation","audio","connect","capture","queue"] as const).map(key=>{
         const sorted=[...values[key]].sort((a,b)=>a-b);
         const percentile=(p:number)=>sorted[Math.ceil(sorted.length*p)-1]??null;
         return {key,n:sorted.length,p50:percentile(.5),p95:percentile(.95)};

@@ -1,4 +1,6 @@
 # PUENTE · Informe y protocolo único de aceptación
+
+> Histórico. El usuario confirmó 21 controles en verde. Para los cambios posteriores usar [fase 9](FASE_9.md), incluida la nueva migración y el cambio de acceso de invitados.
 12 de diciembre de 2026 · connection/development · **Bloqueado para producción**
 
 ## Evidencia y alcance

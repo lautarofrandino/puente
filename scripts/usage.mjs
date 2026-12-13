@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
-import { models, features } from "../lib/ai-models.ts";
+import { models, features, speechModels } from "../lib/ai-models.ts";
 import { estimate } from "./costs.mjs";
 
 export async function aggregate(lines) {
@@ -22,11 +22,11 @@ export async function aggregate(lines) {
       !Object.hasOwn(features, e.feature) ||
       typeof e.capability !== "string" ||
       !Object.hasOwn(models, e.capability) ||
-      models[e.capability].model !== e.model
+      (e.capability==="speech" ? !Object.values(speechModels).some(entry=>entry.model===e.model) : models[e.capability].model !== e.model)
     )
       continue;
     const { actor, feature, capability, model } = e;
-    const key = [actor, feature, capability].join("/");
+    const key = [actor, feature, capability, model].join("/");
     const row = groups.get(key) ?? {
       actor,
       feature,

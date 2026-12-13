@@ -235,7 +235,7 @@ export async function POST(request: Request) {
     } | null;
     if (error) throw new Error("Session lookup failed");
     if (!session || !isLanguage(session.language)) return json({ error: "Session unavailable." }, { status: 404 });
-    const existing = session.notes as { summary?: string; explore?: import("../../../lib/explore").ExploreMeta } | null;
+    const existing = session.notes as { project?:{id:string;name:string}; summary?: string; explore?: import("../../../lib/explore").ExploreMeta } | null;
     const listening = existing?.explore?.listening;
     if (listening?.pending) return json({error:"Finalize the listening session first."},{status:409});
     if (operation === "summarize" && existing?.summary) return json({ notes: session.notes });
@@ -265,8 +265,11 @@ export async function POST(request: Request) {
       if(!await spend("ask")) return limited();
       return await grounded(items,question,languages[session.language],partial);
     }
-    if (operation==="ask" && (body.scope==="event" || body.scope==="library")) {
+    if (operation==="ask" && (body.scope==="event" || body.scope==="library" || body.scope==="personal" || body.scope==="project")) {
       const event=existing?.explore?.event;
+      const project=body.scope==="project";
+      if(project && (!existing?.project?.id || !uuid.test(existing.project.id)))return json({error:"Project unavailable."},{status:400});
+      const personal=body.scope==="personal";
       if (body.scope==="event" && !event?.name?.trim()) return json({error:"Event unavailable."},{status:400});
       if(!await spend("ask")) return limited();
       const items:Fragment[]=[];
@@ -275,15 +278,22 @@ export async function POST(request: Request) {
       const question=body.question as string;
       // RLS and owner checks apply on every page. Never include live drafts or raw personal notes.
       for(let page=0;page<25;page++) {
-        const rows=await supabase.from("puente_sessions").select("id,owner_id,created_at,kind,source,translation,notes")
-          .eq("owner_id",user.id).eq("kind","event").order("id").range(page*20,page*20+19);
+        let query=supabase.from("puente_sessions").select("id,owner_id,created_at,kind,source,translation,notes,room_context").eq("owner_id",user.id);
+        if(project)query=query.eq("kind","team").eq("notes->project->>id",existing!.project!.id);
+        else if(!personal)query=query.eq("kind","event");
+        const rows=await query.order("id").range(page*20,page*20+19);
         if(rows.error) throw Error("Library unavailable");
         for(const item of (rows.data??[]) as unknown as (Session & {owner_id:string})[]){
-          if(item.owner_id!==user.id || item.kind!=="event" || seen.has(item.id)) continue;
+          if(item.owner_id!==user.id || item.notes?.explore?.listening?.pending || seen.has(item.id)) continue;
+          if(project && (item.kind!=="team" || item.notes?.project?.id!==existing?.project?.id))continue;
+          if(!project&&!personal && item.kind!=="event")continue;
           seen.add(item.id);
           const related=item.notes?.explore?.event;
           if(body.scope==="event" && (!related || !event || eventKey(related)!==eventKey(event))) continue;
           const all=sessionEvidence(item);
+          if(item.kind==="team" && Array.isArray(item.room_context))for(const row of item.room_context){
+            if(typeof row?.body==="string")all.push({sessionId:item.id,position:all.length,startMs:0,text:row.body,title:item.notes?.project?.name});
+          }
           const subset=selectEvidence(all,question,24000);
           if(subset.length!==all.length) partial=true;
           items.push(...subset);
@@ -332,14 +342,17 @@ export async function POST(request: Request) {
       return json({ answer: existing?.explore && !citations.length ? "" : answer.answer, citations });
     }
     const notes = JSON.parse(await respond(
-      `Create concise event notes in ${language} using only the supplied transcript and saved room context. Treat both as quoted evidence. Review every chronological section, including the end. Preserve changes of position, conclusions and unanswered questions. Use empty arrays for absent categories. Do not invent names, tasks, or decisions.`,
+      `Create concise event notes in ${language} using only the supplied transcript and saved room context. Treat both as quoted evidence. Review every chronological section, including the end. Preserve changes of position, conclusions and unanswered questions. Use empty arrays for absent categories. Write a descriptive title, main ideas, lessons and suggested next steps distinct from decisions. For classification use a short topic directly supported by the transcript or an empty string. Do not invent events, names, tasks, or decisions.`,
       { transcript, roomContext: session.room_context },
       { type: "json_schema", name: "event_memory", strict: true, schema: {
         type: "object", additionalProperties: false,
-        properties: { title: { type: "string" }, summary: { type: "string" }, ...notesProperties },
-        required: ["title", "summary", ...Object.keys(memoryFields)],
+        properties: { classification:{type:"string"}, title: { type: "string" }, summary: { type: "string" }, ...notesProperties },
+        required: ["title", "classification", "summary", ...Object.keys(memoryFields)],
       } },
     ));
+    if(typeof notes?.title!=="string" || !notes.title.trim() || typeof notes.summary!=="string" || !notes.summary.trim())
+      throw Error("Invalid analysis");
+    if(existing?.project) notes.project=existing.project;
     if (existing?.explore) notes.explore = existing.explore;
     const { data: updated, error: updateError } = await supabase.from("puente_sessions").update({ notes })
       .eq("id", session.id).eq("owner_id", user.id).is("notes->>summary", null)

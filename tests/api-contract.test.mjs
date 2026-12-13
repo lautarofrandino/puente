@@ -13,6 +13,7 @@ const env = {
   OPENAI_API_KEY: "provider-fixture",
 };
 const cache = new Map();
+let speechSocket;
 function load(file) {
   if (cache.has(file.href)) return cache.get(file.href);
   const mod = {};
@@ -23,7 +24,12 @@ function load(file) {
   });
   new Function("exports", "require", "process", outputText)(
     mod,
-    (name) => (name.startsWith(".") ? load(new URL(name + ".ts", file)) : req(name)),
+    (name) =>
+      name === "next/dist/compiled/ws" && speechSocket
+        ? speechSocket
+        : name.startsWith(".")
+          ? load(new URL(name + ".ts", file))
+          : req(name),
     { env },
   );
   return mod;
@@ -91,6 +97,7 @@ function setup(t, { quota = true, invalid = false, missing = false, fail = false
         return Response.json({ value: "ephemeral-fixture" });
       if (path === "/v1/responses") {
         assert.equal(JSON.parse(options.body).store, false);
+        assert.equal(JSON.parse(options.body).model, models.textTranslation.model);
         assert.deepEqual(JSON.parse(options.body).reasoning, { effort: "none" });
         return Response.json({
           status: "completed",
@@ -246,4 +253,55 @@ test("opt-in usage separates capabilities and actors without prompts or credenti
   assert.equal(rows[2].partialUSD, null);
   assert.equal(rows[3].unpriced, 1);
   assert.equal(rows[4].failed, 1);
+});
+
+import { EventEmitter } from "node:events";
+import { models } from "../lib/ai-models.ts";
+test("opt-in voice still verifies user and quota before the server-only websocket", async (t) => {
+  const log = setup(t);
+  cache.clear();
+  env.PUENTE_REALTIME_SPEECH = "1";
+  t.after(() => {
+    delete env.PUENTE_REALTIME_SPEECH;
+    speechSocket = undefined;
+    cache.clear();
+  });
+  let sent = false;
+  speechSocket = class extends EventEmitter {
+    constructor(url, options) {
+      super();
+      assert.equal(log.auth, 1);
+      assert.equal(log.quota[0][0], "puente_consume_voice");
+      assert.equal(new URL(url).origin, "wss://api.openai.com");
+      assert.ok(!url.includes("fixture"));
+      assert.equal(options.headers.Authorization, "Bearer provider-fixture");
+      queueMicrotask(() => this.emit("message", JSON.stringify({ type: "session.created" })));
+    }
+    send(raw) {
+      const { response } = JSON.parse(raw);
+      assert.equal(response.input[0].content[0].text, "Hola");
+      assert.equal(response.audio.output.format.rate, 24000);
+      sent = true;
+      this.emit(
+        "message",
+        JSON.stringify({
+          type: "response.output_audio.delta",
+          delta: wave().subarray(44).toString("base64"),
+        }),
+      );
+      this.emit(
+        "message",
+        JSON.stringify({
+          type: "response.done",
+          response: { status: "completed", output: [{ content: [{ transcript: "Hola" }] }] },
+        }),
+      );
+    }
+    terminate() {}
+  };
+  const res = await call("/voice", voice);
+  status(res, 200);
+  assert.equal(sent, true);
+  assert.equal(res.headers.get("content-type"), "audio/wav");
+  assert.equal(log.provider.length, 0);
 });

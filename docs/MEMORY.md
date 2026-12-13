@@ -1,5 +1,7 @@
 # Memoria · Fase 5
 
+> [Fase 9](FASE_9.md) actualiza filtros, clasificación, orígenes de proyecto y consulta personal con referencias.
+
 ## Recorrido
 
 Inicio muestra el área de origen de los cuatro recuerdos recientes. El campo de pregunta prepara la consulta sobre la última sesión disponible sin borrador de escucha pendiente. El usuario revisa y envía la pregunta desde Asistente.

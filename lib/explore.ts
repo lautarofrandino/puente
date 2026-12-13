@@ -9,7 +9,7 @@ export type ExploreMeta = {
   highlights: { ms: number; excerpt: string }[];
 };
 export type ExploreDraft = {
-  revision?: string;
+  startedAt?:string; autoAnalyze?:boolean; revision?: string;
   id: string; language: Language; event: EventInfo; personal: string; moments: number[];
   source: string; translation: string; elapsed: number;
   segments: { start_ms: number; sourceLanguage?: string; source: string; translation: string }[];
@@ -65,7 +65,7 @@ export function readDraft(raw: string | null, valid: (code: unknown) => code is 
 // The base session columns are bounded to 90k characters and segment timestamps
 // to two hours. Keep a lossless timed track for long events in the owner's JSON.
 export type ListeningState = {
-  revision: string;
+  startedAt?:string; autoAnalyze?:boolean; revision: string;
   pending: boolean;
   elapsed: number;
   segments: ExploreDraft["segments"];
@@ -75,7 +75,7 @@ export const renewalMs = 46 * 60_000;
 
 export function listeningRow(draft: ExploreDraft, revision: string, pending: boolean) {
   const {id,language,event,personal,elapsed,segments,moments} = draft;
-  const listening = {revision,pending,elapsed,segments};
+  const listening = {revision,pending,elapsed,segments,startedAt:draft.startedAt,autoAnalyze:!pending && draft.autoAnalyze===true};
   const explore: ExploreMeta = { event, personal, origin:"mic", highlights:highlights(moments,segments), listening };
   return {id,language,kind:"event",source:Array.from(draft.source).slice(0,90000).join(""),
     translation:Array.from(draft.translation).slice(0,90000).join(""),notes:{explore}};
@@ -93,5 +93,21 @@ export function cloudDraft(item: Session): ExploreDraft | null {
   if (!meta || !track?.pending) return null;
   const {source,translation} = expandListening(item);
   return {id:item.id,language:item.language,source,translation,event:meta.event,personal:meta.personal,
-    elapsed:track.elapsed,segments:track.segments,moments:meta.highlights.map(h=>h.ms),revision:track.revision};
+    startedAt:track.startedAt,elapsed:track.elapsed,segments:track.segments,moments:meta.highlights.map(h=>h.ms),revision:track.revision};
+}
+
+// Independent keys let a new recording start while a previous one is draining.
+export function finalKey(owner:string,id=""){return "puente-final-v1:"+owner+":"+id}
+export function queuedFinals(storage:Storage,owner:string,id?:string){
+  const keys:string[]=[];
+  for(let i=0;i<storage.length;i++){
+    const key=storage.key(i);
+    if(key?.startsWith(finalKey(owner)) && (!id || key===finalKey(owner,id))) keys.push(key);
+  }
+  return keys;
+}
+export function includesCheckpoint(final:ExploreDraft,previous:ExploreDraft){
+  return final.id===previous.id && final.language===previous.language &&
+    previous.segments.every(old=>final.segments.some(next=>next.start_ms===old.start_ms &&
+      next.source.startsWith(old.source) && next.translation.startsWith(old.translation)));
 }

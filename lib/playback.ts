@@ -16,6 +16,8 @@ type Clip = {
   onError?: (code: VoiceCode) => void;
   onFallback?: (code?: VoiceCode) => void;
   allowBrowserFallback?: boolean;
+  queuedAt?:number;
+  onQueue?:(ms:number)=>void;
   onTiming?: (timings: Timings) => void;
 };
 
@@ -208,6 +210,7 @@ function playbackError(error: unknown): VoiceCode {
 }
 
 const queue = playbackQueue<Clip>(async (clip, signal) => {
+  if(clip.queuedAt!==undefined)clip.onQueue?.(performance.now()-clip.queuedAt);
   let started = false;
   const monitored: Clip = { ...clip, onPlaying: (playing) => {
     started ||= playing;
@@ -238,5 +241,5 @@ const queue = playbackQueue<Clip>(async (clip, signal) => {
 
 export function enqueueVoice(clip: Clip) {
   const text = clip.text.trim().slice(0, 1200);
-  if (text && !queue.enqueue({ ...clip, text })) clip.onError?.("voice_queue_full");
+  if (text && !queue.enqueue({ ...clip, text,queuedAt:performance.now() })) clip.onError?.("voice_queue_full");
 }

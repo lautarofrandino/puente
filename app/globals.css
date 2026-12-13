@@ -580,3 +580,15 @@ hr { width: 100%; margin: .2rem 0; border: 0; border-top: 1px solid var(--line);
  .area-nav { gap:.1rem; margin-bottom:.8rem; }
  .area-nav button { flex-direction:column; padding:.4rem 0; gap:.25rem; font-size:clamp(.7rem,3vw,.82rem); }
 }
+
+.polished-header .header-actions { margin-inline-start:auto; display:flex; align-items:center; min-width:0; max-width:58%; gap:.25rem; }
+.header-actions .profile-button { overflow:hidden; text-overflow:ellipsis; padding-inline:.4rem; }
+.memory-layout .history { gap:.45rem; padding:1rem; }
+.memory-entry h3 { color:var(--blue); margin:1.2rem .3rem .45rem; font-size:.95rem; font-weight:500; }
+.memory-entry button { width:100%; background:transparent; border-color:transparent; padding:.85rem; gap:.35rem; }
+.memory-entry strong { font-weight:550; line-height:1.45; }
+.memory-entry small { font-size:.9rem; line-height:1.5; color:var(--muted); }
+.memory-layout article { line-height:1.65; padding:clamp(1rem,3vw,2rem); }
+.memory-layout article h3 { font-size:clamp(1.35rem,3vw,1.85rem); line-height:1.25; }
+.memory-topic { color:var(--blue); }
+.memory-layout .transcripts p { white-space:pre-wrap; }

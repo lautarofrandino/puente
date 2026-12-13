@@ -1,5 +1,7 @@
 # Construir · Fase 4
 
+> [Fase 9](FASE_9.md) habilita invitados por 24 horas tras aplicar la ampliación incremental. Las instrucciones anteriores de SQL ya no aplican.
+
 > Para aceptación usar solo [fase 8](FASE_8.md). Los comandos históricos de reconstrucción y migración no corresponden a esta validación. El tablero se pausa mientras se verifica el acceso.
 
 ## Qué había y qué cambió
