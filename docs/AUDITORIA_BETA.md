@@ -1,6 +1,6 @@
 # PUENTE · Auditoría de la beta del 12 de diciembre de 2026
 
-**Candidata local. Producción pendiente de validación y confirmación.** El titular confirmó la aplicación de Guest Teams y la configuración de Google OAuth. No se modificó Supabase. No repetir migraciones. El informe reemplaza el estado de instalación pendiente de Fase 9.
+**Candidata local. Producción pendiente de validación y confirmación.** El titular confirmó Guest Teams, las dos comprobaciones de Supabase, las dos auditorías npm y el funcionamiento de Google OAuth. No se modificó Supabase. No repetir migraciones. El informe reemplaza el estado de instalación pendiente de Fase 9.
 
 ## Evidencia reproducible
 
@@ -17,7 +17,7 @@ node scripts/test-postgres.mjs
 ~~~
 
 - Pasaron TypeScript, 132 pruebas sin omisiones, build, 25 solicitudes en proceso, inspección de recursos de cliente y escaneo de secretos. Las 25 solicitudes incluyen diez páginas en dos idiomas, dos 404 y tres 401 sin sesión. Se verificaron cabeceras de caché, referencia y protección de marcos. La segunda ejecución de las mismas 132 pruebas con síntesis alternativa simulada también pasó.
-- npm ls resolvió las dependencias directas. Ambas auditorías fallaron por DNS. Revisar sus resultados antes de publicar. No aplicar correcciones forzadas automáticamente.
+- npm ls resolvió las dependencias directas. Las consultas locales fallaron por DNS. El titular confirmó después que ambas auditorías terminaron correctamente en su entorno. No aplicar correcciones forzadas automáticamente.
 - Chrome terminó con SIGABRT al iniciar a 390 × 844 y 1440 × 900. El puerto de localhost falló con EPERM. La demo no se pudo abrir. No se midieron pintura, interacción, latencia física ni calidad de traducción.
 - El clúster desechable de PostgreSQL 17.12 falló en initdb por permisos de memoria compartida. El script solo usa una base temporal y ahora incluye Guest Teams, aislamiento, revocación y vencimiento. No ejecutar sus pruebas internas en Supabase.
 - Falló la resolución de DNS para Supabase, OpenAI, GitHub y Vercel. No se crearon cuentas, se enviaron grabaciones ni se consumieron créditos de IA.
@@ -56,9 +56,19 @@ El SQL local limita por identidad las operaciones de IA a 20 por minuto y agrega
 
 El [catálogo de OpenAI](https://developers.openai.com/api/docs/models/) incluye GPT-6 Luna, GPT-Transcribe, GPT-Realtime-Translate, GPT-Realtime-Whisper y GPT-Realtime-2.1 mini. La [tarifa de traducción en vivo](https://developers.openai.com/api/docs/pricing/) de USD 0,034 por minuto equivale a USD 2,04 por hora de traducción, sin otros servicios. El [retiro de gpt-4o-mini-tts](https://developers.openai.com/api/docs/deprecations/) está anunciado para el 6 de enero de 2027. Probar la alternativa con presupuesto autorizado antes de cambiar la configuración. Ni el catálogo ni las pruebas simuladas demuestran acceso de esta cuenta. Verificar errores 401, 403, 429, disponibilidad de cada modelo y salida audible en HTTPS.
 
+## Prueba manual de voz antes de cambiar el modelo
+
+El intento real falló con ENOTFOUND antes de recibir audio. La configuración predeterminada sigue sin cambios. Con acceso a OpenAI, ejecutar desde la raíz del proyecto. La prueba usa la clave del entorno local y solicita hasta dos muestras facturables de voz coral, una en español y otra en inglés. No accede a Supabase.
+
+~~~sh
+node --env-file=.env.local scripts/check-speech-live.mjs --live
+~~~
+
+El script usa la síntesis de la aplicación, comprueba la transcripción y muestra la ruta de cada WAV temporal. Escuchar ambos archivos en macOS con afplay. Verificar pronunciación, fidelidad al texto, pausas, cortes y volumen. Registrar firstAudioMs (primer fragmento), readyMs (WAV completo disponible para la aplicación), duración, picos, muestras saturadas y usage del proveedor. Comparar el uso con la facturación. Dos muestras no permiten estimar percentiles. No cambiar el valor predeterminado sin validar sonido, tiempo y costo.
+
 ## Publicación después de la aprobación
 
-`En` es la ruta de un archivo regular vacío de cero bytes, agregado al índice antes de la auditoría. Se desconoce su origen. Quedó intacto y fuera del commit. La exclusión en .vercelignore y el uso de una copia limpia evitan subirlo. No usar git add global ni commit sin rutas en la carpeta original.
+`En` es la ruta de un archivo regular vacío de cero bytes, agregado al índice antes de la auditoría. Se desconoce su origen. Se retiró del índice sin borrarlo del disco y se excluyó localmente en .git/info/exclude. La exclusión en .vercelignore y el uso de una copia limpia evitan subirlo. No usar git add global ni commit sin rutas en la carpeta original.
 
 Después de resolver los bloqueos y recibir confirmación, ejecutar este bloque en zsh. Publica el commit de desarrollo solo si main remoto es antecesor, la copia está limpia y pasan los controles. Si hay divergencia o protección de rama, detenerse y usar revisión por PR. No forzar. Confirmar antes qué rama activa producción en Vercel.
 

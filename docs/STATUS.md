@@ -1,3 +1,7 @@
+## Verificación previa a publicación
+
+El titular confirmó los dos controles de Supabase, las auditorías npm y Google OAuth. La prueba real de síntesis alternativa no alcanzó al proveedor por DNS. La voz predeterminada se mantiene hasta evaluar audio, latencia y consumo. Ver [prueba manual e instrucciones de publicación](AUDITORIA_BETA.md). El archivo vacío En se conserva localmente fuera del índice. No se publicó.
+
 ## Cierre de beta · 12 de diciembre de 2026
 
 [Auditoría, bloqueos y publicación](AUDITORIA_BETA.md). Guest Teams aplicado y Google configurado según el titular. No repetir SQL de migración. Pasaron 132 pruebas y 25 solicitudes en proceso. Faltan validaciones remotas, auditoría npm, navegadores y aceptación física. Producción pendiente de confirmación.
